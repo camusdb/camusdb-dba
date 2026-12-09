@@ -225,7 +225,8 @@ Call `record_recommendation` with these fields:
   `src/CamusDB.Dba.Testing` holds the store contract as scenarios, and in-memory stores. `src/CamusDB.Dba`
   holds the CLI and the MCP tools. `tests/CamusDB.Dba.Tests` holds the NUnit tests.
 - **Core, Sqlite and Testing are packages that host applications use.** `CHANGELOG.md` lists the public
-  contract. Record each change to it there. The version is in `Directory.Build.props`. The owner pushes the
+  contract. Record each change to it there. The version is in `Directory.Build.props`.
+  `scripts/set-version.sh <version>` writes it and packs the packages into `nupkg/`. The owner pushes the
   packages.
 - **Core references `CamusDB.Client` and nothing else.** A test refuses a reference to SQLite or to
   `ModelContextProtocol`. `Mcp/DbaTools` has only names, descriptions and the mapping to `McpException`.
