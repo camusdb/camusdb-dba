@@ -8,9 +8,10 @@
 using System.Text.Json;
 using CamusDB.Dba.Core.Collection;
 using CamusDB.Dba.Core.Config;
+using CamusDB.Dba.Core.History;
 using Microsoft.Data.Sqlite;
 
-namespace CamusDB.Dba.Core.History.Sqlite;
+namespace CamusDB.Dba.Sqlite;
 
 /// <summary>
 /// The agent's memory: a SQLite file that holds every snapshot the collector took, the findings
@@ -36,6 +37,10 @@ namespace CamusDB.Dba.Core.History.Sqlite;
 /// <para><b>Two processes share the file.</b> The collector writes and the MCP server reads (and
 /// writes findings and recommendations). The file runs in WAL mode with a busy timeout, so a
 /// reader never blocks the writer and short write conflicts wait instead of failing.</para>
+///
+/// <para><b>Every method completes before it returns.</b> SQLite reads and writes a local file, and its
+/// provider has no asynchronous I/O. The tasks exist because the interfaces also serve stores behind a
+/// network.</para>
 /// </summary>
 public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, IFindingStore, IDisposable
 {
@@ -343,7 +348,10 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
     {
         SqliteCommand command = connection.CreateCommand();
         command.CommandText = sql;
-        command.Transaction = transaction;
+
+        // CreateCommand already joins the transaction that InTransaction has open.
+        if (transaction is not null)
+            command.Transaction = transaction;
 
         foreach ((string name, object? value) in parameters)
             command.Parameters.AddWithValue(name, value ?? DBNull.Value);
@@ -378,20 +386,52 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
         }
     }
 
+    /// <summary>
+    /// Runs <paramref name="body"/> in one write transaction. It takes the write lock of the file
+    /// first, so what the body reads stays true until it writes, also against another process.
+    /// </summary>
+    private T InTransaction<T>(Func<T> body)
+    {
+        lock (gate)
+        {
+            using SqliteTransaction tx = connection.BeginTransaction();
+            T result = body();
+            tx.Commit();
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="body"/> now and returns its result, or its error, as a completed task. A
+    /// caller that awaits the task later than the call then sees the error at the await.
+    /// </summary>
+    private static Task<T> Complete<T>(Func<T> body, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested)
+            return Task.FromCanceled<T>(ct);
+
+        try
+        {
+            return Task.FromResult(body());
+        }
+        catch (Exception ex)
+        {
+            return Task.FromException<T>(ex);
+        }
+    }
+
+    /// <inheritdoc cref="Complete{T}(Func{T}, CancellationToken)"/>
+    private static Task Complete(Action body, CancellationToken ct) => Complete(() => { body(); return true; }, ct);
+
+    /// <summary><see cref="Query"/> as a completed task.</summary>
+    private Task<IReadOnlyList<T>> QueryAsync<T>(string sql, Func<SqliteDataReader, T> map, CancellationToken ct, params (string Name, object? Value)[] parameters) =>
+        Complete<IReadOnlyList<T>>(() => Query(sql, map, parameters), ct);
+
     private static long? NullableLong(SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal);
 
     private static double? NullableDouble(SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetDouble(ordinal);
 
     private static string? NullableString(SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
-
-    /// <summary>
-    /// The change of a cumulative counter. A value that went down means the node restarted and
-    /// counted again from zero, so the new value is the whole change since the restart.
-    /// </summary>
-    public static long Delta(long current, long? previous) => previous is null ? 0 : current >= previous ? current - previous.Value : current;
-
-    /// <inheritdoc cref="Delta(long, long?)"/>
-    public static double Delta(double current, double? previous) => previous is null ? 0 : current >= previous ? current - previous.Value : current;
 
     // ---------------------------------------------------------------------------------------------
     // Snapshot ingestion
@@ -402,7 +442,10 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
     /// cumulative view, the new slow-log entries, and the table statistics when the cycle read them.
     /// Returns the snapshot ids per node.
     /// </summary>
-    public IReadOnlyDictionary<string, long> Store(ClusterSnapshot snapshot)
+    public Task<IReadOnlyDictionary<string, long>> StoreAsync(ClusterSnapshot snapshot, CancellationToken ct = default) =>
+        Complete(() => Store(snapshot), ct);
+
+    private IReadOnlyDictionary<string, long> Store(ClusterSnapshot snapshot)
     {
         lock (gate)
         {
@@ -523,10 +566,10 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
             if (metric.IsCumulative && (known || previous.Count > 0))
             {
                 if (metric.Count is { } count)
-                    dCount = Delta(count, prev.Count);
+                    dCount = CounterDelta.Of(count, prev.Count);
 
                 if (metric.Total is { } total)
-                    dTotal = Delta(total, prev.Total);
+                    dTotal = CounterDelta.Of(total, prev.Total);
             }
 
             insert.Parameters["$m"].Value = metric.Metric;
@@ -659,11 +702,11 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
             // land in one window as a burst that never happened.
             bool firstSeenRecently = !known && row.FirstSeenMs is { } first && first >= node.TakenAtMs - 2L * 60 * 60 * 1000;
 
-            long dCalls = known ? Delta(row.Calls, p![0]) : firstSeenRecently ? row.Calls : 0;
+            long dCalls = known ? CounterDelta.Of(row.Calls, p![0]) : firstSeenRecently ? row.Calls : 0;
             bool reset = known && row.Calls < p![0];
 
-            long D(long current, int index) => known ? Delta(current, reset ? 0 : p![index]) : firstSeenRecently ? current : 0;
-            double DD(double current, int index) => known ? Delta(current, reset ? 0 : pd![index]) : firstSeenRecently ? current : 0;
+            long D(long current, int index) => known ? CounterDelta.Of(current, reset ? 0 : p![index]) : firstSeenRecently ? current : 0;
+            double DD(double current, int index) => known ? CounterDelta.Of(current, reset ? 0 : pd![index]) : firstSeenRecently ? current : 0;
 
             using (SqliteCommand upsertShape = Command("""
                 INSERT INTO statement_shapes VALUES ($c, $d, $s, $k, $sql, $t, $t)
@@ -745,12 +788,13 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
     }
 
     /// <summary>Deletes snapshots and history older than <paramref name="cutoffMs"/>. Findings are kept.</summary>
-    public void Prune(long cutoffMs)
-    {
-        Execute("DELETE FROM snapshots WHERE taken_ms < $t", ("$t", cutoffMs));
-        Execute("DELETE FROM slow_queries WHERE started_ms < $t", ("$t", cutoffMs));
-        Execute("DELETE FROM table_stats WHERE taken_ms < $t", ("$t", cutoffMs));
-        Execute("DELETE FROM variable_changes WHERE changed_ms < $t", ("$t", cutoffMs));
-        Execute("DELETE FROM agent_runs WHERE started_ms < $t", ("$t", cutoffMs));
-    }
+    public Task PruneAsync(long cutoffMs, CancellationToken ct = default) =>
+        Complete(() =>
+        {
+            Execute("DELETE FROM snapshots WHERE taken_ms < $t", ("$t", cutoffMs));
+            Execute("DELETE FROM slow_queries WHERE started_ms < $t", ("$t", cutoffMs));
+            Execute("DELETE FROM table_stats WHERE taken_ms < $t", ("$t", cutoffMs));
+            Execute("DELETE FROM variable_changes WHERE changed_ms < $t", ("$t", cutoffMs));
+            Execute("DELETE FROM agent_runs WHERE started_ms < $t", ("$t", cutoffMs));
+        }, ct);
 }

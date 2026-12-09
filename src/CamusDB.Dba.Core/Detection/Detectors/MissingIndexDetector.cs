@@ -60,8 +60,8 @@ public sealed partial class MissingIndexDetector : IDetector
 
         long from = context.MinutesAgo(WindowMinutes);
         List<Candidate> candidates = haveStatementStats
-            ? FromStatementStats(context, from)
-            : FromSlowLog(context, from);
+            ? await FromStatementStatsAsync(context, from, ct).ConfigureAwait(false)
+            : await FromSlowLogAsync(context, from, ct).ConfigureAwait(false);
 
         DetectorResult result = new();
         INodeClient? client = context.AnyClient();
@@ -97,10 +97,10 @@ public sealed partial class MissingIndexDetector : IDetector
         public IReadOnlyList<string> Filters { get; init; } = [];
     }
 
-    private static List<Candidate> FromStatementStats(DetectionContext context, long from)
+    private static async Task<List<Candidate>> FromStatementStatsAsync(DetectionContext context, long from, CancellationToken ct)
     {
         Config.Thresholds t = context.Thresholds;
-        IReadOnlyList<StatementWindow> windows = context.History.StatementWindows(context.Cluster.Name, from, context.NowMs + 1);
+        IReadOnlyList<StatementWindow> windows = await context.History.StatementWindowsAsync(context.Cluster.Name, from, context.NowMs + 1, ct: ct).ConfigureAwait(false);
         double clusterTime = Math.Max(1, windows.Sum(w => w.TotalMs));
 
         return [.. windows
@@ -114,10 +114,10 @@ public sealed partial class MissingIndexDetector : IDetector
                 w.RowsRead, w.RowsReturned, w.FullScanShare, w.TotalMs / clusterTime, "statement_stats"))];
     }
 
-    private static List<Candidate> FromSlowLog(DetectionContext context, long from)
+    private static async Task<List<Candidate>> FromSlowLogAsync(DetectionContext context, long from, CancellationToken ct)
     {
         Config.Thresholds t = context.Thresholds;
-        List<SlowQueryRow> rows = [.. context.History.SlowQueries(context.Cluster.Name, from, context.NowMs + 1).Select(x => x.Row)];
+        List<SlowQueryRow> rows = [.. (await context.History.SlowQueriesAsync(context.Cluster.Name, from, context.NowMs + 1, ct: ct).ConfigureAwait(false)).Select(x => x.Row)];
         double logTime = Math.Max(1, rows.Sum(r => r.DurationMs));
 
         return [.. rows

@@ -1,11 +1,7 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,7 +18,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\CamusDB.Dba.Core\CamusDB.Dba.Core.csproj" />
+    <ProjectReference Include="..\..\src\CamusDB.Dba.Sqlite\CamusDB.Dba.Sqlite.csproj" />
+    <ProjectReference Include="..\..\src\CamusDB.Dba.Testing\CamusDB.Dba.Testing.csproj" />
     <ProjectReference Include="..\..\src\CamusDB.Dba\CamusDB.Dba.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Golden\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

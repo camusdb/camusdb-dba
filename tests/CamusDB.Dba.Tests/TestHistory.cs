@@ -9,7 +9,7 @@ using CamusDB.Dba.Core.Collection;
 using CamusDB.Dba.Core.Config;
 using CamusDB.Dba.Core.Detection;
 using CamusDB.Dba.Core.History;
-using CamusDB.Dba.Core.History.Sqlite;
+using CamusDB.Dba.Sqlite;
 
 namespace CamusDB.Dba.Tests;
 
@@ -42,9 +42,9 @@ internal sealed class TestHistory : IDisposable
         new() { Cluster = Cluster, Node = node, TakenAtMs = at, Reachable = true, Capabilities = capabilities };
 
     /// <summary>Stores one cluster snapshot made of <paramref name="nodes"/>, all taken at <paramref name="at"/>.</summary>
-    public void Add(long at, params NodeSnapshot[] nodes) => Add(at, null, nodes);
+    public Task Add(long at, params NodeSnapshot[] nodes) => Add(at, null, nodes);
 
-    public void Add(long at, IEnumerable<TableStatsRow>? tables, params NodeSnapshot[] nodes)
+    public async Task Add(long at, IEnumerable<TableStatsRow>? tables, params NodeSnapshot[] nodes)
     {
         ClusterSnapshot snapshot = new() { Cluster = Cluster, TakenAtMs = at };
         snapshot.Nodes.AddRange(nodes);
@@ -55,7 +55,7 @@ internal sealed class TestHistory : IDisposable
             snapshot.TableStatsCollected = true;
         }
 
-        Store.Store(snapshot);
+        await Store.StoreAsync(snapshot);
     }
 
     public static StatementStatRow Stmt(
@@ -82,14 +82,14 @@ internal sealed class TestHistory : IDisposable
     public static OpenTransactionRow Tx(string id, double idleMs, long modifiedKeys, double? ageMs = null, bool holdsDdlLock = false, string state = "idle") =>
         new(id, "shop", "app", "10.0.0.7", "Serializable", "Pessimistic", "ReadWrite", state, ageMs ?? idleMs, idleMs, modifiedKeys, holdsDdlLock, "UPDATE orders SET note = 'x' WHERE id = 1");
 
-    public DetectionContext Context(long now) => new()
+    public async Task<DetectionContext> Context(long now) => new()
     {
         Cluster = ClusterConfig,
         Thresholds = Thresholds,
         History = Store,
         NowMs = now,
-        Nodes = Store.LatestNodeStatus(Cluster),
+        Nodes = await Store.LatestNodeStatusAsync(Cluster),
     };
 
-    public async Task<DetectorResult> Run(IDetector detector, long now) => await detector.RunAsync(Context(now), CancellationToken.None);
+    public async Task<DetectorResult> Run(IDetector detector, long now) => await detector.RunAsync(await Context(now), CancellationToken.None);
 }

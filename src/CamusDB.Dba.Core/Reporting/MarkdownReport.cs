@@ -19,17 +19,19 @@ namespace CamusDB.Dba.Core.Reporting;
 /// </summary>
 public static class MarkdownReport
 {
-    public static string Render(IHistoryReader history, IFindingStore store, string cluster, bool includeResolved = false)
+    public static async Task<string> RenderAsync(
+        IHistoryReader history, IFindingStore store, string cluster, bool includeResolved = false, TimeProvider? time = null, CancellationToken ct = default)
     {
         StringBuilder md = new();
-        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long now = (time ?? TimeProvider.System).GetUtcNow().ToUnixTimeMilliseconds();
 
-        IReadOnlyList<StoredFinding> findings = store.ListFindings(cluster, includeResolved ? null : FindingStatus.Open, null, 500);
-        IReadOnlyList<NodeStatus> nodes = history.LatestNodeStatus(cluster);
+        IReadOnlyList<StoredFinding> findings = await store.ListFindingsAsync(cluster, includeResolved ? null : FindingStatus.Open, null, 500, ct).ConfigureAwait(false);
+        IReadOnlyList<NodeStatus> nodes = await history.LatestNodeStatusAsync(cluster, ct).ConfigureAwait(false);
+        long? start = await history.HistoryStartMsAsync(cluster, ct).ConfigureAwait(false);
 
         md.AppendLine($"# CamusDB DBA report: {cluster}");
         md.AppendLine();
-        md.AppendLine($"Generated {DetectionContext.Iso(now)}. History since {(history.HistoryStartMs(cluster) is { } first ? DetectionContext.Iso(first) : "—")}.");
+        md.AppendLine($"Generated {DetectionContext.Iso(now)}. History since {(start is { } first ? DetectionContext.Iso(first) : "—")}.");
         md.AppendLine();
 
         md.AppendLine("## Nodes");
@@ -53,8 +55,13 @@ public static class MarkdownReport
         md.AppendLine("| Severity | Finding | Category | Since | Recommendations |");
         md.AppendLine("|---|---|---|---|---|");
 
+        Dictionary<string, IReadOnlyList<Recommendation>> recommended = new(StringComparer.Ordinal);
+
         foreach (StoredFinding f in findings)
-            md.AppendLine($"| {f.Severity} | [{Escape(f.Title)}](#{f.Id}) | {f.Category} | {DetectionContext.Iso(f.FirstSeenMs)} | {store.ListRecommendations(f.Id).Count} |");
+        {
+            recommended[f.Id] = await store.ListRecommendationsAsync(f.Id, ct: ct).ConfigureAwait(false);
+            md.AppendLine($"| {f.Severity} | [{Escape(f.Title)}](#{f.Id}) | {f.Category} | {DetectionContext.Iso(f.FirstSeenMs)} | {recommended[f.Id].Count} |");
+        }
 
         foreach (StoredFinding f in findings)
         {
@@ -74,7 +81,7 @@ public static class MarkdownReport
             md.AppendLine();
             md.AppendLine("</details>");
 
-            IReadOnlyList<Recommendation> recommendations = store.ListRecommendations(f.Id);
+            IReadOnlyList<Recommendation> recommendations = recommended[f.Id];
 
             if (recommendations.Count == 0)
             {

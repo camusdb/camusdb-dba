@@ -27,7 +27,7 @@ public sealed class ResourcesDetector : IDetector
 
     public string Name => "resources";
 
-    public Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
+    public async Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
     {
         DetectorResult result = new();
 
@@ -36,14 +36,14 @@ public sealed class ResourcesDetector : IDetector
 
         if (context.AllReachableHave(Capabilities.EngineStats))
         {
-            AddRaftSignals(context, result);
-            AddJoinFallbacks(context, result);
+            await AddRaftSignalsAsync(context, result, ct).ConfigureAwait(false);
+            await AddJoinFallbacksAsync(context, result, ct).ConfigureAwait(false);
         }
 
         if (context.AllReachableHave(Capabilities.Partitions))
             AddPartitions(context, result);
 
-        return Task.FromResult(result);
+        return result;
     }
 
     private void AddNodeResources(DetectionContext context, DetectorResult result, NodeStatus node)
@@ -131,19 +131,19 @@ public sealed class ResourcesDetector : IDetector
         }
     }
 
-    private void AddRaftSignals(DetectionContext context, DetectorResult result)
+    private async Task AddRaftSignalsAsync(DetectionContext context, DetectorResult result, CancellationToken ct)
     {
         long from = context.MinutesAgo(context.Thresholds.RecentWindowMinutes);
         long to = context.NowMs + 1;
 
         List<MetricWindow> metrics =
         [
-            .. context.History.MetricWindows(context.Cluster.Name, "raft.elections_started_total", from, to),
-            .. context.History.MetricWindows(context.Cluster.Name, "raft.executor.rejections_total", from, to),
-            .. context.History.MetricWindows(context.Cluster.Name, "raft.heartbeat_delay_ms", from, to),
-            .. context.History.MetricWindows(context.Cluster.Name, "raft.wal.write_stalled", from, to),
-            .. context.History.MetricWindows(context.Cluster.Name, "raft.wal.delayed_write_rate", from, to),
-            .. context.History.MetricWindows(context.Cluster.Name, "kahuna.persistence.backlog_gate_closed", from, to),
+            .. await context.History.MetricWindowsAsync(context.Cluster.Name, "raft.elections_started_total", from, to, ct).ConfigureAwait(false),
+            .. await context.History.MetricWindowsAsync(context.Cluster.Name, "raft.executor.rejections_total", from, to, ct).ConfigureAwait(false),
+            .. await context.History.MetricWindowsAsync(context.Cluster.Name, "raft.heartbeat_delay_ms", from, to, ct).ConfigureAwait(false),
+            .. await context.History.MetricWindowsAsync(context.Cluster.Name, "raft.wal.write_stalled", from, to, ct).ConfigureAwait(false),
+            .. await context.History.MetricWindowsAsync(context.Cluster.Name, "raft.wal.delayed_write_rate", from, to, ct).ConfigureAwait(false),
+            .. await context.History.MetricWindowsAsync(context.Cluster.Name, "kahuna.persistence.backlog_gate_closed", from, to, ct).ConfigureAwait(false),
         ];
 
         foreach (IGrouping<string, MetricWindow> node in metrics.GroupBy(m => m.Node))
@@ -207,12 +207,12 @@ public sealed class ResourcesDetector : IDetector
     /// memory limit while spilling was off. Such a join takes time in proportion to the product of
     /// its two sides. With <c>spill_enabled</c> on, the build goes to disk and the fallback does not run.
     /// </summary>
-    private void AddJoinFallbacks(DetectionContext context, DetectorResult result)
+    private async Task AddJoinFallbacksAsync(DetectionContext context, DetectorResult result, CancellationToken ct)
     {
         long from = context.MinutesAgo(context.Thresholds.RecentWindowMinutes);
 
-        foreach (IGrouping<string, MetricWindow> node in context.History
-            .MetricWindows(context.Cluster.Name, "join.nested_loop_fallbacks", from, context.NowMs + 1)
+        foreach (IGrouping<string, MetricWindow> node in (await context.History
+            .MetricWindowsAsync(context.Cluster.Name, "join.nested_loop_fallbacks", from, context.NowMs + 1, ct).ConfigureAwait(false))
             .GroupBy(m => m.Node))
         {
             double fallbacks = node.Sum(m => m.DeltaCount);
@@ -220,7 +220,8 @@ public sealed class ResourcesDetector : IDetector
             if (fallbacks <= 0)
                 continue;
 
-            string? spill = context.History.Variables(context.Cluster.Name, "spill_enabled").FirstOrDefault(v => v.Node == node.Key)?.Value;
+            string? spill = (await context.History.VariablesAsync(context.Cluster.Name, "spill_enabled", ct).ConfigureAwait(false))
+                .FirstOrDefault(v => v.Node == node.Key)?.Value;
 
             result.Findings.Add(new Finding
             {

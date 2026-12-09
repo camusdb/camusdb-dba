@@ -1,0 +1,282 @@
+### defaults
+{
+  "settings": [
+    {
+      "name": "auto_analyze_enabled",
+      "values": {
+        "n1": "false",
+        "n2": "false"
+      },
+      "default": "true",
+      "sources": [
+        "cluster"
+      ],
+      "mutability": "runtime",
+      "scope": "cluster",
+      "drift": false,
+      "changed_from_default": true
+    },
+    {
+      "name": "auto_analyze_fraction_stale_rows",
+      "values": {
+        "n1": "0.2",
+        "n2": "0.2"
+      },
+      "default": "0.2",
+      "sources": [
+        "default"
+      ],
+      "mutability": "runtime",
+      "scope": "cluster",
+      "drift": false,
+      "changed_from_default": false
+    },
+    {
+      "name": "default_isolation_level",
+      "values": {
+        "n1": "serializable",
+        "n2": "read committed"
+      },
+      "default": "serializable",
+      "sources": [
+        "default",
+        "config"
+      ],
+      "mutability": "runtime",
+      "scope": "cluster",
+      "drift": true,
+      "changed_from_default": true
+    },
+    {
+      "name": "engine_metrics_enabled",
+      "values": {
+        "n1": "true",
+        "n2": "false"
+      },
+      "default": "true",
+      "sources": [
+        "default",
+        "env"
+      ],
+      "mutability": "restart",
+      "scope": "node",
+      "drift": true,
+      "changed_from_default": true
+    },
+    {
+      "name": "index_usage_enabled",
+      "values": {
+        "n1": "true",
+        "n2": "true"
+      },
+      "default": "true",
+      "sources": [
+        "default"
+      ],
+      "mutability": "runtime",
+      "scope": "cluster",
+      "drift": false,
+      "changed_from_default": false
+    },
+    {
+      "name": "node_label",
+      "values": {
+        "n1": null,
+        "n2": null
+      },
+      "sources": [
+        "default"
+      ],
+      "mutability": "runtime",
+      "scope": "node",
+      "drift": false,
+      "changed_from_default": false
+    },
+    {
+      "name": "slow_query_log_enabled",
+      "values": {
+        "n1": "true",
+        "n2": "true"
+      },
+      "default": "false",
+      "sources": [
+        "cluster"
+      ],
+      "mutability": "runtime",
+      "scope": "cluster",
+      "drift": false,
+      "changed_from_default": true
+    },
+    {
+      "name": "slow_query_log_max_entries",
+      "values": {
+        "n1": "10",
+        "n2": "10"
+      },
+      "default": "512",
+      "sources": [
+        "config"
+      ],
+      "mutability": "restart",
+      "scope": "node",
+      "drift": false,
+      "changed_from_default": true
+    },
+    {
+      "name": "slow_query_log_threshold_ms",
+      "values": {
+        "n1": "0",
+        "n2": "0"
+      },
+      "default": "1000",
+      "sources": [
+        "cluster"
+      ],
+      "mutability": "runtime",
+      "scope": "cluster",
+      "drift": false,
+      "changed_from_default": true
+    },
+    {
+      "name": "spill_enabled",
+      "values": {
+        "n1": "false",
+        "n2": "false"
+      },
+      "default": "true",
+      "sources": [
+        "cluster"
+      ],
+      "mutability": "runtime",
+      "scope": "cluster",
+      "drift": false,
+      "changed_from_default": true
+    },
+    {
+      "name": "statement_stats_max_shapes",
+      "values": {
+        "n1": "2000",
+        "n2": "2000"
+      },
+      "default": "5000",
+      "sources": [
+        "config"
+      ],
+      "mutability": "restart",
+      "scope": "node",
+      "drift": false,
+      "changed_from_default": true
+    },
+    {
+      "name": "transaction_idle_timeout_ms",
+      "values": {
+        "n1": "300000",
+        "n2": "300000"
+      },
+      "default": "300000",
+      "sources": [
+        "default"
+      ],
+      "mutability": "runtime",
+      "scope": "cluster",
+      "drift": false,
+      "changed_from_default": false
+    }
+  ],
+  "changes_last_7d": [
+    {
+      "node": "n1",
+      "name": "slow_query_log_threshold_ms",
+      "old_value": "1000",
+      "new_value": "0",
+      "changed_at": "2026-10-10T12:00:00Z"
+    },
+    {
+      "node": "n2",
+      "name": "slow_query_log_threshold_ms",
+      "old_value": "1000",
+      "new_value": "0",
+      "changed_at": "2026-10-10T12:00:00Z"
+    },
+    {
+      "node": "n1",
+      "name": "statement_stats_max_shapes",
+      "old_value": "1000",
+      "new_value": "2000",
+      "changed_at": "2026-10-10T04:00:00Z"
+    },
+    {
+      "node": "n2",
+      "name": "statement_stats_max_shapes",
+      "old_value": "1000",
+      "new_value": "2000",
+      "changed_at": "2026-10-10T04:00:00Z"
+    }
+  ]
+}
+### like, only changed
+{
+  "settings": [
+    {
+      "name": "slow_query_log_enabled",
+      "values": {
+        "n1": "true",
+        "n2": "true"
+      },
+      "default": "false",
+      "sources": [
+        "cluster"
+      ],
+      "mutability": "runtime",
+      "scope": "cluster",
+      "drift": false,
+      "changed_from_default": true
+    },
+    {
+      "name": "slow_query_log_max_entries",
+      "values": {
+        "n1": "10",
+        "n2": "10"
+      },
+      "default": "512",
+      "sources": [
+        "config"
+      ],
+      "mutability": "restart",
+      "scope": "node",
+      "drift": false,
+      "changed_from_default": true
+    },
+    {
+      "name": "slow_query_log_threshold_ms",
+      "values": {
+        "n1": "0",
+        "n2": "0"
+      },
+      "default": "1000",
+      "sources": [
+        "cluster"
+      ],
+      "mutability": "runtime",
+      "scope": "cluster",
+      "drift": false,
+      "changed_from_default": true
+    }
+  ],
+  "changes_last_7d": [
+    {
+      "node": "n1",
+      "name": "slow_query_log_threshold_ms",
+      "old_value": "1000",
+      "new_value": "0",
+      "changed_at": "2026-10-10T12:00:00Z"
+    },
+    {
+      "node": "n2",
+      "name": "slow_query_log_threshold_ms",
+      "old_value": "1000",
+      "new_value": "0",
+      "changed_at": "2026-10-10T12:00:00Z"
+    }
+  ]
+}

@@ -30,29 +30,29 @@ public class TestHistorySeam
 
         public long? Start { get; set; }
 
-        public long? HistoryStartMs(string cluster) => Start;
+        public Task<long?> HistoryStartMsAsync(string cluster, CancellationToken ct = default) => Task.FromResult<long?>(Start);
 
-        public IReadOnlyList<NodeStatus> LatestNodeStatus(string cluster) => Nodes;
+        public Task<IReadOnlyList<NodeStatus>> LatestNodeStatusAsync(string cluster, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<NodeStatus>>(Nodes);
 
-        public IReadOnlyList<StatementWindow> StatementWindows(string cluster, long fromMs, long toMs, string? database = null) => Statements;
+        public Task<IReadOnlyList<StatementWindow>> StatementWindowsAsync(string cluster, long fromMs, long toMs, string? database = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<StatementWindow>>(Statements);
 
-        public IReadOnlyList<StatementBucket> StatementSeries(string cluster, string database, string shapeId, long fromMs, long toMs, long bucketMs) => [];
+        public Task<IReadOnlyList<StatementBucket>> StatementSeriesAsync(string cluster, string database, string shapeId, long fromMs, long toMs, long bucketMs, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<StatementBucket>>([]);
 
-        public IReadOnlyList<IndexWindow> IndexWindows(string cluster, long fromMs, long toMs, string? database = null) => Indexes;
+        public Task<IReadOnlyList<IndexWindow>> IndexWindowsAsync(string cluster, long fromMs, long toMs, string? database = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<IndexWindow>>(Indexes);
 
-        public IReadOnlyList<NodeSlowQuery> SlowQueries(string cluster, long fromMs, long toMs, int limit = 5000) => [];
+        public Task<IReadOnlyList<NodeSlowQuery>> SlowQueriesAsync(string cluster, long fromMs, long toMs, int limit = 5000, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<NodeSlowQuery>>([]);
 
-        public IReadOnlyList<MetricWindow> MetricWindows(string cluster, string prefix, long fromMs, long toMs) => [];
+        public Task<IReadOnlyList<MetricWindow>> MetricWindowsAsync(string cluster, string prefix, long fromMs, long toMs, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<MetricWindow>>([]);
 
-        public IReadOnlyDictionary<string, long> SlowLogLost(string cluster, long fromMs, long toMs) => new Dictionary<string, long>();
+        public Task<IReadOnlyDictionary<string, long>> SlowLogLostAsync(string cluster, long fromMs, long toMs, CancellationToken ct = default) => Task.FromResult<IReadOnlyDictionary<string, long>>(new Dictionary<string, long>());
 
-        public IReadOnlyDictionary<string, long> Restarts(string cluster, long fromMs, long toMs) => new Dictionary<string, long>();
+        public Task<IReadOnlyDictionary<string, long>> RestartsAsync(string cluster, long fromMs, long toMs, CancellationToken ct = default) => Task.FromResult<IReadOnlyDictionary<string, long>>(new Dictionary<string, long>());
 
-        public IReadOnlyList<StoredVariable> Variables(string cluster, string? like = null) => [];
+        public Task<IReadOnlyList<StoredVariable>> VariablesAsync(string cluster, string? like = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<StoredVariable>>([]);
 
-        public IReadOnlyList<VariableChange> VariableChanges(string cluster, long fromMs, long toMs) => [];
+        public Task<IReadOnlyList<VariableChange>> VariableChangesAsync(string cluster, long fromMs, long toMs, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<VariableChange>>([]);
 
-        public IReadOnlyList<TableStatsHistory> LatestTableStats(string cluster, long lookbackFromMs) => [];
+        public Task<IReadOnlyList<TableStatsHistory>> LatestTableStatsAsync(string cluster, long lookbackFromMs, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<TableStatsHistory>>([]);
     }
 
     private static readonly long Now = TestHistory.Minutes(60 * 24 * 10);
@@ -60,13 +60,13 @@ public class TestHistorySeam
     private static NodeStatus Node(string node, Capabilities capabilities) =>
         new(node, Now, true, null, capabilities, new Dictionary<string, string>(), null, []);
 
-    private static DetectionContext Context(IHistoryReader history) => new()
+    private static async Task<DetectionContext> Context(IHistoryReader history) => new()
     {
         Cluster = new ClusterConfig { Name = "seam", Nodes = ["n1", "n2"] },
         Thresholds = new Thresholds(),
         History = history,
         NowMs = Now,
-        Nodes = history.LatestNodeStatus("seam"),
+        Nodes = await history.LatestNodeStatusAsync("seam"),
     };
 
     [Test]
@@ -79,7 +79,7 @@ public class TestHistorySeam
             Calls: 500, Errors: 0, TotalMs: 25_000, SumSqMs: 1_300_000, MaxMs: 90,
             RowsRead: 10_000_000, RowsReturned: 20_000, FullScans: 500, Spills: 0, Retries: 0, PlanChanges: 0, Nodes: 2));
 
-        DetectorResult result = await new MissingIndexDetector().RunAsync(Context(history), CancellationToken.None);
+        DetectorResult result = await new MissingIndexDetector().RunAsync(await Context(history), CancellationToken.None);
 
         Finding finding = result.Findings.Single();
         Assert.That(finding.Subject, Is.EqualTo("shape:shop:s1"));
@@ -94,7 +94,7 @@ public class TestHistorySeam
         history.Indexes.Add(new IndexWindow("shop", "orders", "ix_note", false, Reads: 0, ConstraintReads: 0, EntriesRead: 0,
             Writes: 4_000, Resets: 0, Nodes: 1, ObservedSinceMs: Now - 30L * 86_400_000, LastSeenMs: Now, LastReadMs: null));
 
-        DetectorResult result = await new UnusedIndexDetector().RunAsync(Context(history), CancellationToken.None);
+        DetectorResult result = await new UnusedIndexDetector().RunAsync(await Context(history), CancellationToken.None);
 
         Assert.That(result.Findings.Single().Subject, Is.EqualTo("shop.orders.ix_note"));
     }
@@ -105,38 +105,8 @@ public class TestHistorySeam
         InMemoryHistory history = new();
         history.Nodes.Add(Node("n1", TestHistory.AllViews & ~Capabilities.IndexUsage));
 
-        DetectorResult result = await new UnusedIndexDetector().RunAsync(Context(history), CancellationToken.None);
+        DetectorResult result = await new UnusedIndexDetector().RunAsync(await Context(history), CancellationToken.None);
 
         Assert.That(result.Ran, Is.False, "a backend without the data must make the detector skip, not report a clean result");
-    }
-
-    /// <summary>
-    /// Only the SQLite backend and the composition root may name SQLite. Everything else goes
-    /// through the interfaces, which is what lets a backend change without touching it.
-    /// </summary>
-    [Test]
-    public void OnlyTheSqliteBackendNamesSqlite()
-    {
-        string root = AppContext.BaseDirectory;
-        while (!File.Exists(Path.Combine(root, "CamusDB.Dba.slnx")))
-            root = Path.GetDirectoryName(root) ?? throw new InvalidOperationException("Repository root not found.");
-
-        string src = Path.Combine(root, "src");
-        string sqliteFolder = Path.Combine(src, "CamusDB.Dba.Core", "History", "Sqlite") + Path.DirectorySeparatorChar;
-        string compositionRoot = Path.Combine(src, "CamusDB.Dba.Core", "History", "DbaBackends.cs");
-
-        List<string> offenders = [.. Directory
-            .EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
-            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-                && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Where(f => !f.StartsWith(sqliteFolder, StringComparison.Ordinal) && f != compositionRoot)
-            .Where(f =>
-            {
-                string text = File.ReadAllText(f);
-                return text.Contains("Microsoft.Data.Sqlite", StringComparison.Ordinal) || text.Contains("SqliteHistoryStore", StringComparison.Ordinal);
-            })
-            .Select(f => Path.GetRelativePath(root, f))];
-
-        Assert.That(offenders, Is.Empty);
     }
 }

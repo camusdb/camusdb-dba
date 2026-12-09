@@ -1,0 +1,80 @@
+### select
+{
+  "plan": [
+    {
+      "node": "sort",
+      "detail": "id",
+      "estimated_rows": 5
+    },
+    {
+      "node": "filter",
+      "detail": "region = \u0027emea\u0027",
+      "estimated_rows": 5
+    },
+    {
+      "node": "table-scan",
+      "detail": "table=orders",
+      "estimated_rows": 100000
+    }
+  ],
+  "full_scan_tables": [
+    "orders"
+  ],
+  "indexes_used": [],
+  "residual_filters": [
+    "region = \u0027emea\u0027"
+  ],
+  "sorts_in_memory": true,
+  "candidate_indexes": [
+    {
+      "table": "orders",
+      "columns": [
+        "region"
+      ],
+      "create_statement": "CREATE INDEX dba_orders_region ON orders (region)"
+    }
+  ]
+}
+### explain on n2
+{
+  "plan": [
+    {
+      "node": "sort",
+      "detail": "id",
+      "estimated_rows": 5
+    },
+    {
+      "node": "filter",
+      "detail": "region = \u0027emea\u0027",
+      "estimated_rows": 5
+    },
+    {
+      "node": "table-scan",
+      "detail": "table=orders",
+      "estimated_rows": 100000
+    }
+  ],
+  "full_scan_tables": [
+    "orders"
+  ],
+  "indexes_used": [],
+  "residual_filters": [
+    "region = \u0027emea\u0027"
+  ],
+  "sorts_in_memory": true,
+  "candidate_indexes": [
+    {
+      "table": "orders",
+      "columns": [
+        "region"
+      ],
+      "create_statement": "CREATE INDEX dba_orders_region ON orders (region)"
+    }
+  ]
+}
+### placeholder
+McpException: The statement has a placeholder. CamusDB plans an unbound placeholder as a table scan whatever indexes exist, so the plan would mislead. Replace each placeholder with a literal of the column's type.
+### write
+McpException: Only SELECT, WITH … SELECT, SHOW, DESCRIBE and EXPLAIN are accepted; the statement starts with 'DELETE'.
+### unknown node
+McpException: 'n9' is not a node of cluster 'test'. Nodes: n1, n2, n3.

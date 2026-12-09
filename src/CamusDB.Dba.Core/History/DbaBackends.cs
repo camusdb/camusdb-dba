@@ -5,23 +5,24 @@
  * file that was distributed with this source code.
  */
 
-using CamusDB.Dba.Core.Config;
-using CamusDB.Dba.Core.History.Sqlite;
-
 namespace CamusDB.Dba.Core.History;
 
 /// <summary>
-/// The one place that decides which backend answers which question. Everything else receives the
-/// three interfaces from here.
+/// The three stores that the collector, the detectors, the tools and the report work on. This is the
+/// one place that says which backend answers which question. Everything else receives the three
+/// interfaces from here.
 ///
-/// <para>Today one <see cref="SqliteHistoryStore"/> serves all three roles. When a Prometheus or a
-/// CamusDB backend arrives, it is chosen here from the configuration, and a composite
-/// <see cref="IHistoryReader"/> routes each method to its source; no detector, tool or report
-/// changes.</para>
+/// <para><b>A host application calls the constructor with its own stores.</b> This is a supported use
+/// of the package. Nothing in this assembly then opens a file or reads
+/// <see cref="Config.DbaConfig.StorePath"/>. The command-line program uses the SQLite store of the
+/// package <c>CamusDB.Dba.Sqlite</c> for all three roles.</para>
+///
+/// <para>Each role can have a different backend. A composite <see cref="IHistoryReader"/> can route each
+/// method to its source, and no detector, tool or report changes.</para>
 /// </summary>
 public sealed class DbaBackends : IDisposable
 {
-    private readonly List<IDisposable> owned = [];
+    private readonly IDisposable? owned;
 
     public IHistoryReader History { get; }
 
@@ -33,29 +34,19 @@ public sealed class DbaBackends : IDisposable
     /// <summary>A short description of where each role is served from, for the startup log.</summary>
     public string Description { get; }
 
-    public DbaBackends(IHistoryReader history, ISnapshotSink? sink, IFindingStore findings, string description)
+    /// <param name="history">What the detectors, the tools and the report read.</param>
+    /// <param name="sink">What the collector writes, or null when <paramref name="history"/> has its own source.</param>
+    /// <param name="findings">The findings, the recommendations and the agent runs.</param>
+    /// <param name="description">Where the roles are served from, for a log.</param>
+    /// <param name="owned">A resource that <see cref="Dispose"/> ends. The stores of a host normally belong to the host, so it gives none.</param>
+    public DbaBackends(IHistoryReader history, ISnapshotSink? sink, IFindingStore findings, string description, IDisposable? owned = null)
     {
         History = history;
         Sink = sink;
         Findings = findings;
         Description = description;
+        this.owned = owned;
     }
 
-    /// <summary>Builds the backends the configuration asks for.</summary>
-    public static DbaBackends FromConfig(DbaConfig config) => Sqlite(config.StorePath);
-
-    /// <summary>Every role in one SQLite file (or <c>:memory:</c>).</summary>
-    public static DbaBackends Sqlite(string path)
-    {
-        SqliteHistoryStore store = new(path);
-        DbaBackends backends = new(store, store, store, $"history, snapshots and findings in SQLite at {store.Path}");
-        backends.owned.Add(store);
-        return backends;
-    }
-
-    public void Dispose()
-    {
-        foreach (IDisposable resource in owned)
-            resource.Dispose();
-    }
+    public void Dispose() => owned?.Dispose();
 }

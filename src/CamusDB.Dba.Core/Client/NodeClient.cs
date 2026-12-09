@@ -6,6 +6,7 @@
  */
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using CamusDB.Client;
 using CamusDB.Dba.Core.Config;
 
@@ -123,6 +124,25 @@ public interface INodeClient
 }
 
 /// <summary>
+/// How a node client logs in: a user and a password, or a bearer token. An empty value is not sent.
+/// </summary>
+public sealed record NodeCredentials(string? User, string? Password, string? AccessToken = null)
+{
+    /// <summary>Hides the secrets, so that a log of the record shows none.</summary>
+    public override string ToString() => $"NodeCredentials {{ User = {User} }}";
+}
+
+/// <summary>
+/// Gives the credentials of a cluster. A host uses it when its secrets are not in environment
+/// variables. The client asks before each connection, so a rotated password needs no restart, and a
+/// source that calls a secret store must keep the answer itself.
+/// </summary>
+/// <returns>
+/// The credentials, or null to read the environment variables that <paramref name="cluster"/> names.
+/// </returns>
+public delegate ValueTask<NodeCredentials?> NodeCredentialSource(ClusterConfig cluster, CancellationToken ct);
+
+/// <summary>
 /// <see cref="INodeClient"/> over <c>CamusDB.Client</c>, pinned to one endpoint.
 ///
 /// <para><b>One endpoint per client is deliberate.</b> The client library round-robins over a
@@ -139,12 +159,15 @@ public sealed class CamusNodeClient : INodeClient
 
     private readonly int timeoutSeconds;
 
+    private readonly NodeCredentialSource? credentials;
+
     public string Endpoint { get; }
 
-    public CamusNodeClient(ClusterConfig cluster, string endpoint, int timeoutSeconds)
+    public CamusNodeClient(ClusterConfig cluster, string endpoint, int timeoutSeconds, NodeCredentialSource? credentials = null)
     {
         this.cluster = cluster;
         this.timeoutSeconds = timeoutSeconds;
+        this.credentials = credentials;
         Endpoint = endpoint;
     }
 
@@ -157,43 +180,49 @@ public sealed class CamusNodeClient : INodeClient
     /// </summary>
     public const int DropTimeoutSeconds = 600;
 
-    private CamusConnectionStringBuilder BuildConnectionString(string? database, int? timeoutOverride = null)
+    internal async ValueTask<CamusConnectionStringBuilder> BuildConnectionStringAsync(string? database, int? timeoutOverride, CancellationToken ct)
     {
         CamusConnectionStringBuilder builder = new($"Endpoint={Endpoint}");
         builder.Config["Database"] = database ?? "";
         builder.Config["Protocol"] = cluster.Protocol;
         builder.Config["Timeout"] = (timeoutOverride ?? timeoutSeconds).ToString(CultureInfo.InvariantCulture);
 
-        SetFromEnv(builder, "User", cluster.UserEnv);
-        SetFromEnv(builder, "Password", cluster.PasswordEnv);
-        SetFromEnv(builder, "AccessToken", cluster.AccessTokenEnv);
+        NodeCredentials login = (credentials is null ? null : await credentials(cluster, ct).ConfigureAwait(false)) ?? FromEnvironment();
+
+        Set(builder, "User", login.User);
+        Set(builder, "Password", login.Password);
+        Set(builder, "AccessToken", login.AccessToken);
 
         return builder;
     }
 
-    private static void SetFromEnv(CamusConnectionStringBuilder builder, string key, string? variable)
+    private NodeCredentials FromEnvironment()
     {
-        if (variable is null)
-            return;
+        static string? Read(string? variable) => variable is null ? null : Environment.GetEnvironmentVariable(variable);
 
-        string? value = Environment.GetEnvironmentVariable(variable);
+        return new NodeCredentials(Read(cluster.UserEnv), Read(cluster.PasswordEnv), Read(cluster.AccessTokenEnv));
+    }
 
+    private static void Set(CamusConnectionStringBuilder builder, string key, string? value)
+    {
         if (!string.IsNullOrEmpty(value))
             builder.Config[key] = value;
     }
 
     private async Task<CamusConnection> OpenAsync(string? database, CancellationToken ct, int? timeoutOverride = null)
     {
-        CamusConnection connection = new(BuildConnectionString(database, timeoutOverride));
+        CamusConnection connection = new(await BuildConnectionStringAsync(database, timeoutOverride, ct).ConfigureAwait(false));
         await connection.OpenAsync(ct).ConfigureAwait(false);
         return connection;
     }
 
     public async Task<SqlResult> QueryAsync(string? database, string sql, int cap, CancellationToken ct)
     {
-        await using CamusConnection connection = await OpenAsync(database, ct).ConfigureAwait(false);
+        CamusConnection connection = await OpenAsync(database, ct).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable closing = connection.ConfigureAwait(false);
         using CamusCommand command = connection.CreateSelectCommand(sql);
-        await using CamusDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        CamusDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable closingReader = reader.ConfigureAwait(false);
 
         List<string> columns = [];
         for (int i = 0; i < reader.FieldCount; i++)
@@ -231,13 +260,15 @@ public sealed class CamusNodeClient : INodeClient
 
     public async Task<CamusNodeStats> GetNodeStatsAsync(CancellationToken ct)
     {
-        await using CamusConnection connection = await OpenAsync(null, ct).ConfigureAwait(false);
+        CamusConnection connection = await OpenAsync(null, ct).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable closing = connection.ConfigureAwait(false);
         return await connection.GetNodeStatsAsync(Endpoint, ct).ConfigureAwait(false);
     }
 
     public async Task ExecuteNonQueryAsync(string database, string sql, CancellationToken ct)
     {
-        await using CamusConnection connection = await OpenAsync(database, ct).ConfigureAwait(false);
+        CamusConnection connection = await OpenAsync(database, ct).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable closing = connection.ConfigureAwait(false);
         using CamusCommand command = connection.CreateCamusCommand(sql);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
@@ -252,20 +283,26 @@ public sealed class CamusNodeClient : INodeClient
     /// <summary>Drops a database with the SQL statement, for the same reason as <see cref="CreateBranchAsync"/>.</summary>
     public async Task DropDatabaseAsync(string database, CancellationToken ct)
     {
-        await using CamusConnection connection = await OpenAsync(null, ct, DropTimeoutSeconds).ConfigureAwait(false);
+        CamusConnection connection = await OpenAsync(null, ct, DropTimeoutSeconds).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable closing = connection.ConfigureAwait(false);
         using CamusCommand command = connection.CreateCamusCommand($"DROP DATABASE {Collection.SnapshotCollector.Quote(database)}");
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 }
 
-/// <summary>Builds the node clients of a cluster. Replaced in tests.</summary>
+/// <summary>Builds the node clients of a cluster, in the order of <see cref="ClusterConfig.Nodes"/>. Replaced in tests.</summary>
 public interface INodeClientFactory
 {
     IReadOnlyList<INodeClient> Create(ClusterConfig cluster);
 }
 
-public sealed class CamusNodeClientFactory(DbaConfig config) : INodeClientFactory
+/// <summary>Builds a <see cref="CamusNodeClient"/> for each node of a cluster.</summary>
+/// <param name="config">Gives the statement timeout.</param>
+/// <param name="credentials">
+/// Gives the user and the password. When null, the environment variables that each cluster names.
+/// </param>
+public sealed class CamusNodeClientFactory(DbaConfig config, NodeCredentialSource? credentials = null) : INodeClientFactory
 {
     public IReadOnlyList<INodeClient> Create(ClusterConfig cluster) =>
-        [.. cluster.Nodes.Select(endpoint => new CamusNodeClient(cluster, endpoint, config.StatementTimeoutSeconds))];
+        [.. cluster.Nodes.Select(endpoint => new CamusNodeClient(cluster, endpoint, config.StatementTimeoutSeconds, credentials))];
 }

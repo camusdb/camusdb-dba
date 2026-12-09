@@ -33,24 +33,24 @@ public sealed class UnusedIndexDetector : IDetector
 {
     public string Name => "unused_index";
 
-    public Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
+    public async Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
     {
         if (!context.AllReachableHave(Capabilities.IndexUsage))
-            return Task.FromResult(DetectorResult.Skipped("SHOW INDEX USAGE is not available on every reachable node"));
+            return DetectorResult.Skipped("SHOW INDEX USAGE is not available on every reachable node");
 
         int windowDays = context.Thresholds.UnusedIndexMinDays;
         long from = context.HoursAgo(windowDays * 24.0);
         int reachable = context.ReachableNodes.Count();
 
-        Dictionary<(string, string), TableStatsHistory> tables = context.History
-            .LatestTableStats(context.Cluster.Name, from)
+        Dictionary<(string, string), TableStatsHistory> tables = (await context.History
+            .LatestTableStatsAsync(context.Cluster.Name, from, ct).ConfigureAwait(false))
             .ToDictionary(t => (t.Database, t.Table));
 
-        IReadOnlyDictionary<string, long> restarts = context.History.Restarts(context.Cluster.Name, from, context.NowMs + 1);
+        IReadOnlyDictionary<string, long> restarts = await context.History.RestartsAsync(context.Cluster.Name, from, context.NowMs + 1, ct).ConfigureAwait(false);
 
         DetectorResult result = new();
 
-        foreach (IndexWindow index in context.History.IndexWindows(context.Cluster.Name, from, context.NowMs + 1))
+        foreach (IndexWindow index in await context.History.IndexWindowsAsync(context.Cluster.Name, from, context.NowMs + 1, ct: ct).ConfigureAwait(false))
         {
             if (index.Index.StartsWith('~') || index.Unique)
                 continue;
@@ -109,6 +109,6 @@ public sealed class UnusedIndexDetector : IDetector
             });
         }
 
-        return Task.FromResult(result);
+        return result;
     }
 }

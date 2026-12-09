@@ -11,6 +11,7 @@ using CamusDB.Dba.Core.Collection;
 using CamusDB.Dba.Core.Config;
 using CamusDB.Dba.Core.Monitoring;
 using CamusDB.Dba.Core.History;
+using CamusDB.Dba.Sqlite;
 
 namespace CamusDB.Dba.Tests;
 
@@ -92,7 +93,7 @@ public class TestCollector
             Assert.Ignore($"No CamusDB node answers at {endpoint}.");
         }
 
-        using DbaBackends backends = DbaBackends.Sqlite(":memory:");
+        using DbaBackends backends = SqliteBackends.Open(":memory:");
         Core.Monitoring.Monitor monitor = new(config, backends, clients);
 
         CycleResult result = await monitor.RunClusterAsync(config.Clusters[0], tableStats: true, runAgent: false, log: null, CancellationToken.None);
@@ -100,7 +101,7 @@ public class TestCollector
         Assert.That(result.NodesReachable, Is.EqualTo(1));
         Assert.That(result.Detection.Failed, Is.Empty, string.Join("; ", result.Detection.Failed.Select(kv => $"{kv.Key}: {kv.Value}")));
 
-        NodeStatus status = backends.History.LatestNodeStatus("local").Single();
+        NodeStatus status = (await backends.History.LatestNodeStatusAsync("local")).Single();
         Assert.That(status.ViewErrors, Is.Empty, "a current server has every view");
         Assert.That(status.Capabilities, Is.EqualTo(TestHistory.AllViews));
         Assert.That(status.Partitions, Is.Not.Empty);

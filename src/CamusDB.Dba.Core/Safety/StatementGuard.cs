@@ -63,9 +63,16 @@ public static partial class StatementGuard
     [GeneratedRegex(@"^ALTER\s+TABLE\s+(?<table>[`\w]+)\s+ADD\s+(UNIQUE\s+)?INDEX\b", RegexOptions.IgnoreCase)]
     private static partial Regex AlterTableAddIndex();
 
+    // Each query form of the grammar has this keyword. The bounds are the ones of the lexer, and not \b,
+    // which also takes a letter outside ASCII as a part of the word.
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])SELECT(?![A-Za-z0-9_])", RegexOptions.IgnoreCase)]
+    private static partial Regex SelectKeyword();
+
+    private static readonly HashSet<string> MetadataKeywords = new(StringComparer.OrdinalIgnoreCase) { "SHOW", "DESCRIBE", "DESC", "EXPLAIN" };
+
     private static readonly HashSet<string> QueryKeywords = new(StringComparer.OrdinalIgnoreCase) { "SELECT", "WITH" };
 
-    private static readonly HashSet<string> ReadKeywords = new(QueryKeywords, StringComparer.OrdinalIgnoreCase) { "SHOW", "DESCRIBE", "DESC", "EXPLAIN" };
+    private static readonly HashSet<string> ReadKeywords = new([.. QueryKeywords, .. MetadataKeywords], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>True when the statement has a <c>@name</c> placeholder outside its literals.</summary>
     public static bool HasPlaceholder(SqlText sql) => Placeholder().IsMatch(sql.Structure);
@@ -121,6 +128,42 @@ public static partial class StatementGuard
             throw new StatementRefusedException("A WITH statement that writes is not read-only.");
 
         return parsed.Text;
+    }
+
+    /// <summary>
+    /// Checks a diagnostic statement that must not read application rows: <c>SHOW</c>, <c>DESCRIBE</c> or
+    /// plain <c>EXPLAIN</c>. Everything that <see cref="RequireReadOnly"/> refuses is refused here too.
+    ///
+    /// <para><b>An <c>EXPLAIN</c> with a nested query is refused.</b> The planner runs an uncorrelated
+    /// subquery and prints its value in the plan: <c>EXPLAIN SELECT * FROM t WHERE a = (SELECT secret
+    /// FROM u …)</c> returns the secret. The text does not show which subqueries the planner runs, so
+    /// each form with a second <c>SELECT</c> is refused, a <c>UNION</c> and a <c>WITH</c> included.</para>
+    ///
+    /// <para><b>Some column values still pass.</b> <c>SHOW STATISTICS</c> has the lowest and the highest value
+    /// of a column. <c>SHOW SLOW QUERIES</c> and <c>SHOW STATEMENT STATS</c> have the literals of the
+    /// statements. The plan of a view has the value of a subquery that the view itself contains. Only a
+    /// privilege on the server can close these.</para>
+    /// </summary>
+    public static string RequireMetadataOnly(string sql)
+    {
+        Match leading = LeadingKeyword().Match(ParseOne(sql).Structure);
+
+        if (leading.Groups["open"].Value.Contains('(') || !MetadataKeywords.Contains(leading.Groups["word"].Value))
+            throw new StatementRefusedException($"Only SHOW, DESCRIBE and plain EXPLAIN are accepted, because diagnostics.allow_select is false; the statement starts with '{leading.Value.Trim()}'.");
+
+        return RequireNoNestedQuery(RequireReadOnly(sql));
+    }
+
+    /// <summary>
+    /// Refuses a statement whose plan can print the value of a nested query. See
+    /// <see cref="RequireMetadataOnly"/>.
+    /// </summary>
+    internal static string RequireNoNestedQuery(string sql)
+    {
+        if (SelectKeyword().Count(SqlText.Parse(sql).Structure) > 1)
+            throw new StatementRefusedException("The statement has a nested query. The planner runs it and prints its value in the plan, so it reads application rows, and diagnostics.allow_select is false. Explain each query separately, with a literal in place of the nested one.");
+
+        return sql;
     }
 
     /// <summary>

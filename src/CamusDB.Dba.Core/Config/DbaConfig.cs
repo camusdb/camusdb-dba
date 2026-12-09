@@ -11,11 +11,14 @@ using System.Text.Json.Serialization;
 namespace CamusDB.Dba.Core.Config;
 
 /// <summary>
-/// The whole configuration of the DBA agent, read from one JSON file with snake_case keys.
+/// The whole configuration of the DBA agent. The command-line program reads it from one JSON file with
+/// snake_case keys. A host application builds it in code, calls <see cref="Validate"/>, and needs no
+/// file, no environment variable and no working directory.
 ///
-/// <para><b>Credentials never live in the file.</b> A cluster names the environment variables that
+/// <para><b>Credentials never live here.</b> A cluster names the environment variables that
 /// hold its user, password or token (<see cref="ClusterConfig.UserEnv"/> and the others), so the
-/// file can be committed and shared while secrets stay in the process environment.</para>
+/// file can be committed and shared while secrets stay in the process environment. A host can give
+/// them with a <see cref="Client.NodeCredentialSource"/> instead.</para>
 ///
 /// <para>Every threshold has a default that is safe on a busy production node. The defaults are
 /// deliberately conservative: a detector that fires too often teaches the operator to ignore it,
@@ -34,7 +37,10 @@ public sealed class DbaConfig
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
-    /// <summary>Path of the SQLite history store. A leading <c>~</c> expands to the home directory.</summary>
+    /// <summary>
+    /// Path of the SQLite history store. A leading <c>~</c> expands to the home directory. Only the
+    /// package <c>CamusDB.Dba.Sqlite</c> reads it, so it has no effect when a host supplies its stores.
+    /// </summary>
     public string StorePath { get; set; } = "~/.camusdb-dba/history.db";
 
     /// <summary>The clusters to watch. Each one is a set of nodes that answer node-local statements.</summary>
@@ -56,6 +62,8 @@ public sealed class DbaConfig
     public int StatementTimeoutSeconds { get; set; } = 15;
 
     public Thresholds Thresholds { get; set; } = new();
+
+    public DiagnosticsConfig Diagnostics { get; set; } = new();
 
     public ExperimentConfig Experiments { get; set; } = new();
 
@@ -283,6 +291,19 @@ public sealed class Thresholds
 
     /// <summary>Runs in a row a finding must be absent before it is resolved.</summary>
     public int ResolveAfterCleanRuns { get; set; } = 3;
+}
+
+/// <summary>What the live tools can read from a node.</summary>
+public sealed class DiagnosticsConfig
+{
+    /// <summary>
+    /// When false, the live tools accept only statements that return metadata, and refuse a
+    /// <c>SELECT</c> (<see cref="Safety.StatementGuard.RequireMetadataOnly"/>). The account of the agent
+    /// can read each database on the node, and the result of a tool goes to the model provider. Turn it
+    /// off when application rows must not leave the cluster that way. Some column values still pass:
+    /// the method above lists them.
+    /// </summary>
+    public bool AllowSelect { get; set; } = true;
 }
 
 /// <summary>

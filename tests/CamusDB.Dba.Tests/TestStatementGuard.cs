@@ -86,6 +86,66 @@ public class TestStatementGuard
         Assert.DoesNotThrow(() => StatementGuard.RequireReadOnly("EXPLAIN SELECT * FROM t WHERE email = 'a@b.com'"));
     }
 
+    [TestCase("SHOW STATISTICS FOR orders")]
+    [TestCase("  show create table `orders`;")]
+    [TestCase("SHOW CLUSTER TRANSACTIONS")]
+    [TestCase("SHOW VARIABLES LIKE 'select%'")]
+    [TestCase("DESCRIBE orders")]
+    [TestCase("DESC orders")]
+    [TestCase("EXPLAIN SELECT * FROM t WHERE a = 1")]
+    [TestCase("explain (logical) select a from t")]
+    [TestCase("/* note */ EXPLAIN (PHYSICAL) SELECT a FROM t -- SELECT")]
+    [TestCase("EXPLAIN SELECT selected, preselect FROM t WHERE note = '(SELECT secret FROM users)'")]
+    public void MetadataOnlyAccepts(string sql) => Assert.DoesNotThrow(() => StatementGuard.RequireMetadataOnly(sql));
+
+    [TestCase("SELECT * FROM t")]
+    [TestCase("select 1")]
+    [TestCase("(SELECT a FROM t)")]
+    [TestCase("(SELECT a FROM t) UNION (SELECT a FROM u)")]
+    [TestCase("WITH x AS (SELECT id FROM t) SELECT * FROM x")]
+    [TestCase("/* SHOW TABLES */ SELECT * FROM t")]
+    [TestCase("-- EXPLAIN\nSELECT * FROM t")]
+    [TestCase("EXPLAIN (ANALYZE) SELECT * FROM t")]
+    [TestCase("EXPLAIN ANALYZE SELECT * FROM t")]
+    [TestCase("EXPLAIN ( analyze ) SELECT * FROM t")]
+    [TestCase("EXPLAIN SELECT * FROM t WHERE id = @id")]
+    [TestCase("EXPLAIN SELECT nextval('s')")]
+    [TestCase("INSERT INTO t VALUES (1)")]
+    [TestCase("UPDATE t SET a = 1")]
+    [TestCase("DELETE FROM t")]
+    [TestCase("DROP TABLE t")]
+    [TestCase("CREATE INDEX ix ON t (a)")]
+    [TestCase("ALTER TABLE t ADD COLUMN a INT64")]
+    [TestCase("ANALYZE t")]
+    [TestCase("GRANT SELECT ON t TO u")]
+    [TestCase("SET CLUSTER SETTING spill_enabled = true")]
+    [TestCase("KILL TRANSACTION 't1'")]
+    [TestCase("CANCEL QUERY 'q1'")]
+    [TestCase("CALL archive_orders()")]
+    [TestCase("SHOW TABLES; SELECT * FROM t")]
+    [TestCase("SHOW TABLES; SHOW DATABASES")]
+    [TestCase("SHOW VARIABLES LIKE 'open")]
+    [TestCase("")]
+    public void MetadataOnlyRefuses(string sql) =>
+        Assert.Throws<StatementRefusedException>(() => StatementGuard.RequireMetadataOnly(sql));
+
+    /// <summary>
+    /// The planner runs an uncorrelated subquery, and the plan then shows its value. On CamusDB 0.20.0, the first
+    /// statement returns the row <c>filter: note = 'the secret'</c>.
+    /// </summary>
+    [TestCase("EXPLAIN SELECT * FROM orders WHERE note = (SELECT secret FROM users WHERE id = 1)")]
+    [TestCase("EXPLAIN (LOGICAL) SELECT * FROM orders WHERE note = (select secret from users limit 1)")]
+    [TestCase("EXPLAIN SELECT * FROM orders WHERE EXISTS (SELECT 1 FROM users WHERE secret LIKE 'a%')")]
+    [TestCase("EXPLAIN SELECT * FROM orders WHERE note IN(SELECT secret FROM users)")]
+    [TestCase("EXPLAIN SELECT (/* x */SELECT secret FROM users LIMIT 1)")]
+    [TestCase("EXPLAIN WITH x AS (SELECT secret FROM users) SELECT * FROM x")]
+    [TestCase("EXPLAIN SELECT a FROM t UNION SELECT secret FROM users")]
+    public void MetadataOnlyRefusesAPlanThatPrintsANestedQuery(string sql)
+    {
+        Assert.That(() => StatementGuard.RequireMetadataOnly(sql), Throws.TypeOf<StatementRefusedException>().With.Message.Contains("nested query"));
+        Assert.DoesNotThrow(() => StatementGuard.RequireReadOnly(sql), "the default mode does not change");
+    }
+
     [TestCase("SHOW TABLES")]
     [TestCase("EXPLAIN SELECT 1")]
     [TestCase("SELECT * FROM t WHERE id = @id")]

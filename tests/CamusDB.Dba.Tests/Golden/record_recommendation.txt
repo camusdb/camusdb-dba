@@ -1,0 +1,10 @@
+### two actions
+{
+  "recommendation_id": 1,
+  "finding_id": "observability-2fff52a257",
+  "status": "proposed"
+}
+### no action
+McpException: A recommendation needs at least one action. To record that no action is needed, use update_finding_status with a note.
+### unknown finding
+McpException: No finding with id 'missing'.

@@ -1,0 +1,14 @@
+### acknowledged
+{
+  "id": "observability-2fff52a257",
+  "status": "acknowledged"
+}
+### suppressed
+{
+  "id": "resources-f09a3f0bfe",
+  "status": "suppressed"
+}
+### resolved
+McpException: Findings resolve on their own when the detector stops seeing them.
+### unknown id
+McpException: No finding with id 'missing'.

@@ -1,0 +1,324 @@
+### defaults
+{
+  "cluster": "test",
+  "history_since": "2026-10-01T00:00:00Z",
+  "nodes": [
+    {
+      "node": "n1",
+      "at": "2026-10-11T00:00:00Z",
+      "reachable": true,
+      "capabilities": "EngineStats, Variables, SlowQueries, StatementStats, IndexUsage, NodeStats, RunningQueries, Transactions, Partitions",
+      "view_errors": {},
+      "resources": {
+        "data_total_bytes": 1000000000,
+        "data_available_bytes": 90000000,
+        "data_below_watermark": false,
+        "process_cpu_percent": 42.5,
+        "processor_count": 8,
+        "load_average1m": 20,
+        "working_set_bytes": 2000000000,
+        "host_available_bytes": 8000000000,
+        "host_total_bytes": 16000000000,
+        "uptime_seconds": 1164000,
+        "data_free_fraction": 0.09,
+        "host_available_fraction": 0.5
+      },
+      "restarts_last_24h": 0,
+      "running_over_1s": [
+        {
+          "query_id": "q1",
+          "database": "shop",
+          "kind": "update",
+          "phase": "executing",
+          "elapsed_ms": 95000,
+          "sql": "UPDATE orders SET note = \u0027x\u0027"
+        }
+      ],
+      "open_transactions_over_1s": [
+        {
+          "transaction_id": "n1-t1.0",
+          "database": "shop",
+          "user": "app",
+          "client_address": "10.0.0.7",
+          "isolation": "Serializable",
+          "locking": "Pessimistic",
+          "mode": "ReadWrite",
+          "state": "idle",
+          "age_ms": 700000,
+          "idle_ms": 45000,
+          "modified_keys": 3,
+          "holds_ddl_lock": false,
+          "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1",
+          "blocks_others": true
+        },
+        {
+          "transaction_id": "n1-t2.0",
+          "database": "shop",
+          "user": "app",
+          "client_address": "10.0.0.7",
+          "isolation": "Serializable",
+          "locking": "Pessimistic",
+          "mode": "ReadWrite",
+          "state": "idle",
+          "age_ms": 2000,
+          "idle_ms": 2000,
+          "modified_keys": 0,
+          "holds_ddl_lock": false,
+          "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1",
+          "blocks_others": false
+        }
+      ],
+      "partitions": {
+        "total": 2,
+        "led_by_this_node": 1,
+        "awaiting_placement": 1,
+        "max_follower_lag": 25000,
+        "stalled_followers": 1,
+        "busiest": [
+          {
+            "partition_id": 1,
+            "kind": "data",
+            "state": "active",
+            "leader": "n1",
+            "leader_is_local": true,
+            "awaiting_placement": false,
+            "log_ops_per_sec": 12.5,
+            "wal_queue_depth": 3,
+            "commit_wait_ms": 0.8,
+            "max_follower_lag": 25000,
+            "stalled_followers": 1
+          }
+        ]
+      }
+    },
+    {
+      "node": "n2",
+      "at": "2026-10-11T00:00:00Z",
+      "reachable": true,
+      "capabilities": "EngineStats, Variables, SlowQueries, StatementStats, IndexUsage, NodeStats, RunningQueries, Transactions, Partitions",
+      "view_errors": {},
+      "resources": {
+        "data_total_bytes": 1000000000,
+        "data_available_bytes": 600000000,
+        "data_below_watermark": false,
+        "process_cpu_percent": 42.5,
+        "processor_count": 8,
+        "load_average1m": 1.5,
+        "working_set_bytes": 2000000000,
+        "host_available_bytes": 400000000,
+        "host_total_bytes": 16000000000,
+        "uptime_seconds": 504600,
+        "data_free_fraction": 0.6,
+        "host_available_fraction": 0.025
+      },
+      "restarts_last_24h": 0,
+      "running_over_1s": [
+        {
+          "query_id": "q1",
+          "database": "shop",
+          "kind": "update",
+          "phase": "executing",
+          "elapsed_ms": 95000,
+          "sql": "UPDATE orders SET note = \u0027x\u0027"
+        }
+      ],
+      "open_transactions_over_1s": [
+        {
+          "transaction_id": "n2-t1.0",
+          "database": "shop",
+          "user": "app",
+          "client_address": "10.0.0.7",
+          "isolation": "Serializable",
+          "locking": "Pessimistic",
+          "mode": "ReadWrite",
+          "state": "idle",
+          "age_ms": 700000,
+          "idle_ms": 45000,
+          "modified_keys": 3,
+          "holds_ddl_lock": false,
+          "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1",
+          "blocks_others": true
+        },
+        {
+          "transaction_id": "n2-t2.0",
+          "database": "shop",
+          "user": "app",
+          "client_address": "10.0.0.7",
+          "isolation": "Serializable",
+          "locking": "Pessimistic",
+          "mode": "ReadWrite",
+          "state": "idle",
+          "age_ms": 2000,
+          "idle_ms": 2000,
+          "modified_keys": 0,
+          "holds_ddl_lock": false,
+          "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1",
+          "blocks_others": false
+        }
+      ],
+      "partitions": {
+        "total": 2,
+        "led_by_this_node": 1,
+        "awaiting_placement": 1,
+        "max_follower_lag": 10,
+        "stalled_followers": 0,
+        "busiest": [
+          {
+            "partition_id": 2,
+            "kind": "data",
+            "state": "active",
+            "leader": "n2",
+            "leader_is_local": true,
+            "awaiting_placement": true,
+            "log_ops_per_sec": 4.25,
+            "wal_queue_depth": 0,
+            "commit_wait_ms": 0.2,
+            "max_follower_lag": 10,
+            "stalled_followers": 0
+          }
+        ]
+      }
+    },
+    {
+      "node": "n3",
+      "at": "2026-10-11T00:00:00Z",
+      "reachable": false,
+      "error": "connection refused",
+      "capabilities": "None",
+      "view_errors": {},
+      "restarts_last_24h": 0,
+      "running_over_1s": [],
+      "open_transactions_over_1s": []
+    }
+  ],
+  "open_findings": {
+    "critical": 8,
+    "warning": 24,
+    "info": 6
+  },
+  "setting_changes_last_24h": [
+    {
+      "node": "n1",
+      "name": "slow_query_log_threshold_ms",
+      "old_value": "1000",
+      "new_value": "0",
+      "changed_at": "2026-10-10T12:00:00Z"
+    },
+    {
+      "node": "n2",
+      "name": "slow_query_log_threshold_ms",
+      "old_value": "1000",
+      "new_value": "0",
+      "changed_at": "2026-10-10T12:00:00Z"
+    },
+    {
+      "node": "n1",
+      "name": "statement_stats_max_shapes",
+      "old_value": "1000",
+      "new_value": "2000",
+      "changed_at": "2026-10-10T04:00:00Z"
+    },
+    {
+      "node": "n2",
+      "name": "statement_stats_max_shapes",
+      "old_value": "1000",
+      "new_value": "2000",
+      "changed_at": "2026-10-10T04:00:00Z"
+    }
+  ]
+}
+### unknown cluster
+McpException: No cluster named 'nope'. Known: test.
+### after collect_now
+{
+  "cluster": "test",
+  "history_since": "2026-10-01T00:00:00Z",
+  "nodes": [
+    {
+      "node": "n1",
+      "at": "2026-10-11T00:02:00Z",
+      "reachable": true,
+      "capabilities": "EngineStats, Variables, SlowQueries, StatementStats, IndexUsage, NodeStats, RunningQueries, Transactions, Partitions",
+      "view_errors": {},
+      "resources": {
+        "data_below_watermark": false
+      },
+      "restarts_last_24h": 0,
+      "running_over_1s": [],
+      "open_transactions_over_1s": [],
+      "partitions": {
+        "total": 0,
+        "led_by_this_node": 0,
+        "awaiting_placement": 0,
+        "stalled_followers": 0,
+        "busiest": []
+      }
+    },
+    {
+      "node": "n2",
+      "at": "2026-10-11T00:02:00Z",
+      "reachable": true,
+      "capabilities": "EngineStats, Variables, SlowQueries, StatementStats, IndexUsage, NodeStats, RunningQueries, Transactions, Partitions",
+      "view_errors": {},
+      "resources": {
+        "data_below_watermark": false
+      },
+      "restarts_last_24h": 0,
+      "running_over_1s": [],
+      "open_transactions_over_1s": [],
+      "partitions": {
+        "total": 0,
+        "led_by_this_node": 0,
+        "awaiting_placement": 0,
+        "stalled_followers": 0,
+        "busiest": []
+      }
+    },
+    {
+      "node": "n3",
+      "at": "2026-10-11T00:02:00Z",
+      "reachable": false,
+      "error": "connection refused",
+      "capabilities": "None",
+      "view_errors": {},
+      "restarts_last_24h": 0,
+      "running_over_1s": [],
+      "open_transactions_over_1s": []
+    }
+  ],
+  "open_findings": {
+    "critical": 5,
+    "warning": 25,
+    "info": 6
+  },
+  "setting_changes_last_24h": [
+    {
+      "node": "n1",
+      "name": "slow_query_log_threshold_ms",
+      "old_value": "1000",
+      "new_value": "0",
+      "changed_at": "2026-10-10T12:00:00Z"
+    },
+    {
+      "node": "n2",
+      "name": "slow_query_log_threshold_ms",
+      "old_value": "1000",
+      "new_value": "0",
+      "changed_at": "2026-10-10T12:00:00Z"
+    },
+    {
+      "node": "n1",
+      "name": "statement_stats_max_shapes",
+      "old_value": "1000",
+      "new_value": "2000",
+      "changed_at": "2026-10-10T04:00:00Z"
+    },
+    {
+      "node": "n2",
+      "name": "statement_stats_max_shapes",
+      "old_value": "1000",
+      "new_value": "2000",
+      "changed_at": "2026-10-10T04:00:00Z"
+    }
+  ]
+}

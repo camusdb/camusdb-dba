@@ -1,0 +1,142 @@
+### s-slow, 2 h in 15 min
+[
+  {
+    "bucket": "2026-10-10T22:00:00Z",
+    "calls": 1200,
+    "mean_ms": 10,
+    "rows_read_per_call": 5,
+    "full_scans": 0,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-10T23:00:00Z",
+    "calls": 1400,
+    "mean_ms": 10,
+    "rows_read_per_call": 5,
+    "full_scans": 0,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-10T23:15:00Z",
+    "calls": 300,
+    "mean_ms": 10,
+    "rows_read_per_call": 5,
+    "full_scans": 0,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-10T23:30:00Z",
+    "calls": 300,
+    "mean_ms": 10,
+    "rows_read_per_call": 5,
+    "full_scans": 0,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-10T23:45:00Z",
+    "calls": 300,
+    "mean_ms": 70,
+    "rows_read_per_call": 5,
+    "full_scans": 0,
+    "plan_changes": 2
+  },
+  {
+    "bucket": "2026-10-11T00:00:00Z",
+    "calls": 100,
+    "mean_ms": 100,
+    "rows_read_per_call": 5,
+    "full_scans": 0,
+    "plan_changes": 0
+  }
+]
+### s-scan, 240 h in 1 day
+[
+  {
+    "bucket": "2026-10-01T00:00:00Z",
+    "calls": 2760,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 2760,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-02T00:00:00Z",
+    "calls": 2880,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 2880,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-03T00:00:00Z",
+    "calls": 2880,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 2880,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-04T00:00:00Z",
+    "calls": 2880,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 2880,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-05T00:00:00Z",
+    "calls": 2830,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 2830,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-06T00:00:00Z",
+    "calls": 2880,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 2880,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-07T00:00:00Z",
+    "calls": 2880,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 2880,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-08T00:00:00Z",
+    "calls": 2880,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 2880,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-09T00:00:00Z",
+    "calls": 2880,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 2880,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-10T00:00:00Z",
+    "calls": 2990,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 2990,
+    "plan_changes": 0
+  },
+  {
+    "bucket": "2026-10-11T00:00:00Z",
+    "calls": 10,
+    "mean_ms": 50,
+    "rows_read_per_call": 10000,
+    "full_scans": 10,
+    "plan_changes": 0
+  }
+]

@@ -1,0 +1,138 @@
+### kahuna.
+[
+  {
+    "node": "n1",
+    "metric": "kahuna.kv.retry_waits",
+    "tags": "",
+    "kind": "counter",
+    "change_count": 40,
+    "change_total": 40
+  },
+  {
+    "node": "n2",
+    "metric": "kahuna.kv.retry_waits",
+    "tags": "",
+    "kind": "counter",
+    "change_count": 40,
+    "change_total": 40
+  },
+  {
+    "node": "n1",
+    "metric": "kahuna.transactions.range_lock_acquire_intent_conflicts",
+    "tags": "",
+    "kind": "counter",
+    "change_count": 1520,
+    "change_total": 1520
+  },
+  {
+    "node": "n2",
+    "metric": "kahuna.transactions.range_lock_acquire_intent_conflicts",
+    "tags": "",
+    "kind": "counter",
+    "change_count": 1520,
+    "change_total": 1520
+  },
+  {
+    "node": "n1",
+    "metric": "kahuna.tx_admission.queued",
+    "tags": "priority=normal",
+    "kind": "gauge",
+    "first": 0,
+    "last": 4
+  },
+  {
+    "node": "n2",
+    "metric": "kahuna.tx_admission.queued",
+    "tags": "priority=normal",
+    "kind": "gauge",
+    "first": 0,
+    "last": 4
+  },
+  {
+    "node": "n1",
+    "metric": "kahuna.tx_admission.rejected_queue_full",
+    "tags": "",
+    "kind": "gauge",
+    "first": 7,
+    "last": 10
+  },
+  {
+    "node": "n2",
+    "metric": "kahuna.tx_admission.rejected_queue_full",
+    "tags": "",
+    "kind": "gauge",
+    "first": 0,
+    "last": 0
+  }
+]
+### raft. 120 min
+[
+  {
+    "node": "n1",
+    "metric": "raft.elections_started_total",
+    "tags": "",
+    "kind": "counter",
+    "change_count": 1,
+    "change_total": 1
+  },
+  {
+    "node": "n2",
+    "metric": "raft.elections_started_total",
+    "tags": "",
+    "kind": "counter",
+    "change_count": 1,
+    "change_total": 1
+  },
+  {
+    "node": "n1",
+    "metric": "raft.heartbeat_delay_ms",
+    "tags": "",
+    "kind": "histogram",
+    "change_count": 10800,
+    "change_total": 403200,
+    "window_mean": 37.333,
+    "max_since_start": 900
+  },
+  {
+    "node": "n2",
+    "metric": "raft.heartbeat_delay_ms",
+    "tags": "",
+    "kind": "histogram",
+    "change_count": 10800,
+    "change_total": 403200,
+    "window_mean": 37.333,
+    "max_since_start": 900
+  },
+  {
+    "node": "n1",
+    "metric": "raft.wal.delayed_write_rate",
+    "tags": "",
+    "kind": "gauge",
+    "first": 0,
+    "last": 0
+  },
+  {
+    "node": "n2",
+    "metric": "raft.wal.delayed_write_rate",
+    "tags": "",
+    "kind": "gauge",
+    "first": 0,
+    "last": 0
+  },
+  {
+    "node": "n1",
+    "metric": "raft.wal.write_stalled",
+    "tags": "",
+    "kind": "gauge",
+    "first": 0,
+    "last": 0
+  },
+  {
+    "node": "n2",
+    "metric": "raft.wal.write_stalled",
+    "tags": "",
+    "kind": "gauge",
+    "first": 0,
+    "last": 1
+  }
+]

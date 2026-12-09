@@ -1,0 +1,28 @@
+### defaults
+{
+  "summary": "[test] 2026-10-11T00:01:00Z nodes 2/3 findings: \u002B0 new, 0 reopened, 27 updated, 0 resolved",
+  "detection": {
+    "cluster": "test",
+    "opened": 0,
+    "updated": 27,
+    "reopened": 0,
+    "resolved": 0,
+    "skipped": {},
+    "failed": {},
+    "new_finding_ids": []
+  }
+}
+### with table statistics
+{
+  "summary": "[test] 2026-10-11T00:02:00Z nodes 2/3 \u002Btable-stats findings: \u002B0 new, 0 reopened, 25 updated, 0 resolved",
+  "detection": {
+    "cluster": "test",
+    "opened": 0,
+    "updated": 25,
+    "reopened": 0,
+    "resolved": 0,
+    "skipped": {},
+    "failed": {},
+    "new_finding_ids": []
+  }
+}

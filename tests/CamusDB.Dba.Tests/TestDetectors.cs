@@ -25,8 +25,8 @@ public class TestDetectors
 
         NodeSnapshot a = Node("n1", Minutes(0)); a.StatementStats.Add(Stmt("hot", 0, 0));
         NodeSnapshot b = Node("n1", Minutes(30)); b.StatementStats.Add(Stmt("hot", 100, 8_000, rowsRead: 2_000_000, rowsReturned: 1_000, fullScans: 100));
-        h.Add(Minutes(0), a);
-        h.Add(Minutes(30), b);
+        await h.Add(Minutes(0), a);
+        await h.Add(Minutes(30), b);
 
         FakeNode node = new("n1")
         {
@@ -43,7 +43,7 @@ public class TestDetectors
             Thresholds = h.Thresholds,
             History = h.Store,
             NowMs = Minutes(31),
-            Nodes = h.Store.LatestNodeStatus(Cluster),
+            Nodes = await h.Store.LatestNodeStatusAsync(Cluster),
             Clients = [node],
         };
 
@@ -63,8 +63,8 @@ public class TestDetectors
 
         NodeSnapshot a = Node("n1", Minutes(0)); a.StatementStats.Add(Stmt("ok", 0, 0));
         NodeSnapshot b = Node("n1", Minutes(30)); b.StatementStats.Add(Stmt("ok", 1000, 80_000, rowsRead: 1000, rowsReturned: 1000));
-        h.Add(Minutes(0), a);
-        h.Add(Minutes(30), b);
+        await h.Add(Minutes(0), a);
+        await h.Add(Minutes(30), b);
 
         Assert.That((await h.Run(new MissingIndexDetector(), Minutes(31))).Findings, Is.Empty);
     }
@@ -80,8 +80,8 @@ public class TestDetectors
         NodeSnapshot b = Node("n1", Minutes(30));
         b.StatementStats.Add(Stmt("fast", 100_000, 300_000, rowsRead: 50_000_000, rowsReturned: 100_000, fullScans: 100_000));
         b.StatementStats.Add(Stmt("other", 100_000, 1_000_000, rowsRead: 100_000, rowsReturned: 100_000));
-        h.Add(Minutes(0), a);
-        h.Add(Minutes(30), b);
+        await h.Add(Minutes(0), a);
+        await h.Add(Minutes(30), b);
 
         Finding f = (await h.Run(new MissingIndexDetector(), Minutes(31))).Findings.Single();
         Assert.That(f.Subject, Is.EqualTo("shape:shop:fast"), "3 ms per call, but 23% of the statement time");
@@ -99,7 +99,7 @@ public class TestDetectors
             a.SlowQueries.Add(new SlowQueryRow(i, Minutes(i), 4000, "shop", null, "select", 12, 2_400_000, true, false, "completed", null,
                 $"SELECT * FROM orders WHERE region = 'r{i}'", Core.Analysis.SqlFingerprint.Of($"SELECT * FROM orders WHERE region = 'r{i}'")));
 
-        h.Add(Minutes(10), a);
+        await h.Add(Minutes(10), a);
 
         Finding f = (await h.Run(new MissingIndexDetector(), Minutes(11))).Findings.Single();
         Assert.That(f.Evidence["source"]!.GetValue<string>(), Is.EqualTo("slow_query_log"));
@@ -110,7 +110,7 @@ public class TestDetectors
     // Unused index
     // ---------------------------------------------------------------------------------------------
 
-    private static void IndexHistory(TestHistory h, Func<string, int, IndexUsageRow[]> rowsPerNodeAndDay, int days = 9)
+    private static async Task IndexHistory(TestHistory h, Func<string, int, IndexUsageRow[]> rowsPerNodeAndDay, int days = 9)
     {
         for (int day = 0; day <= days; day++)
         {
@@ -119,7 +119,7 @@ public class TestDetectors
             NodeSnapshot n2 = Node("n2", at);
             n1.IndexUsage.AddRange(rowsPerNodeAndDay("n1", day));
             n2.IndexUsage.AddRange(rowsPerNodeAndDay("n2", day));
-            h.Add(at, n1, n2);
+            await h.Add(at, n1, n2);
         }
     }
 
@@ -128,7 +128,7 @@ public class TestDetectors
     {
         using TestHistory h = new();
 
-        IndexHistory(h, (node, day) =>
+        await IndexHistory(h, (node, day) =>
         [
             Idx("ix_unused", reads: 5, writes: 100 * day),                                    // reads stopped before the agent watched
             Idx("ix_used_on_n2", reads: node == "n2" ? day : 0, writes: 100 * day),           // read on one node only
@@ -151,7 +151,7 @@ public class TestDetectors
     {
         using TestHistory h = new();
 
-        IndexHistory(h, (_, day) => [Idx("ix", reads: 0, writes: day)], days: 3);
+        await IndexHistory(h, (_, day) => [Idx("ix", reads: 0, writes: day)], days: 3);
 
         Assert.That((await h.Run(new UnusedIndexDetector(), T0 + 3 * 86_400_000L + 60_000)).Findings, Is.Empty);
     }
@@ -160,7 +160,7 @@ public class TestDetectors
     public async Task UnusedIndexSkipsWhenAViewIsMissing()
     {
         using TestHistory h = new();
-        h.Add(Minutes(0), Node("n1", Minutes(0)), Node("n2", Minutes(0), AllViews & ~Capabilities.IndexUsage));
+        await h.Add(Minutes(0), Node("n1", Minutes(0)), Node("n2", Minutes(0), AllViews & ~Capabilities.IndexUsage));
 
         DetectorResult result = await h.Run(new UnusedIndexDetector(), Minutes(1));
         Assert.That(result.Ran, Is.False);
@@ -189,7 +189,7 @@ public class TestDetectors
 
             NodeSnapshot n = Node("n1", Minutes(minute));
             n.StatementStats.Add(Stmt("q", calls, total, rowsRead: calls * 10, rowsReturned: calls, planChanges: planChanges));
-            h.Add(Minutes(minute), n);
+            await h.Add(Minutes(minute), n);
         }
 
         DetectorResult result = await h.Run(new LatencyDetector(), Minutes(24 * 60 + 16));
@@ -203,7 +203,7 @@ public class TestDetectors
     public async Task LatencySkipsWithoutABaseline()
     {
         using TestHistory h = new();
-        h.Add(Minutes(0), Node("n1", Minutes(0)));
+        await h.Add(Minutes(0), Node("n1", Minutes(0)));
 
         Assert.That((await h.Run(new LatencyDetector(), Minutes(5))).Ran, Is.False);
     }
@@ -221,8 +221,8 @@ public class TestDetectors
         TableStatsRow Never = new("shop", "events", 50_000, null, 50_000, ["~pk"]);
         TableStatsRow Small = new("shop", "tiny", 10, null, 10, ["~pk"]);
 
-        h.Add(Minutes(0), [Table(8_000), Never, Small], Node("n1", Minutes(0)));
-        h.Add(Minutes(60 * 3), [Table(9_000), Never, Small], Node("n1", Minutes(60 * 3)));
+        await h.Add(Minutes(0), [Table(8_000), Never, Small], Node("n1", Minutes(0)));
+        await h.Add(Minutes(60 * 3), [Table(9_000), Never, Small], Node("n1", Minutes(60 * 3)));
 
         DetectorResult result = await h.Run(new StaleStatisticsDetector(), Minutes(60 * 3 + 1));
 
@@ -243,8 +243,8 @@ public class TestDetectors
         b.EngineMetrics.Add(new EngineMetric("kahuna", "kahuna.transactions.range_lock_acquire_intent_conflicts", "", "counter", 5_000, 5_000, null, null, null));
         b.EngineMetrics.Add(new EngineMetric("kahuna", "kahuna.tx_admission.queued", "priority=normal", "gauge", 1, null, null, null, 3));
 
-        h.Add(Minutes(0), a);
-        h.Add(Minutes(10), b);
+        await h.Add(Minutes(0), a);
+        await h.Add(Minutes(10), b);
 
         DetectorResult result = await h.Run(new ContentionDetector(), Minutes(11));
 
@@ -266,7 +266,7 @@ public class TestDetectors
         {
             NodeSnapshot n = Node("n1", Minutes(minute));
             n.EngineMetrics.Add(new EngineMetric("kahuna", "kahuna.tx_admission.rejected_queue_full", "gate=session,priority=Normal", "gauge", 1, null, null, null, total));
-            h.Add(Minutes(minute), n);
+            await h.Add(Minutes(minute), n);
         }
 
         DetectorResult result = await h.Run(new ContentionDetector(), Minutes(11));
@@ -286,7 +286,7 @@ public class TestDetectors
         n.OpenTransactions.Add(Tx("a-t2.0", idleMs: 90_000, modifiedKeys: 0));                  // holds nothing
         n.OpenTransactions.Add(Tx("a-t3.0", idleMs: 2_000, modifiedKeys: 5));                   // a normal pause
         n.OpenTransactions.Add(Tx("a-t4.0", idleMs: 0, modifiedKeys: 5, ageMs: 90_000, state: "running"));
-        h.Add(Minutes(0), n);
+        await h.Add(Minutes(0), n);
 
         Finding f = (await h.Run(new ContentionDetector(), Minutes(1))).Findings.Single();
 
@@ -303,7 +303,7 @@ public class TestDetectors
         using TestHistory h = new();
         NodeSnapshot n = Node("n1", Minutes(0));
         n.OpenTransactions.Add(Tx("a-t1.0", idleMs: 45_000, modifiedKeys: 0, holdsDdlLock: true));
-        h.Add(Minutes(0), n);
+        await h.Add(Minutes(0), n);
 
         Assert.That((await h.Run(new ContentionDetector(), Minutes(1))).Findings.Single().Severity, Is.EqualTo(Severity.Critical));
     }
@@ -320,7 +320,7 @@ public class TestDetectors
         n1.Partitions.AddRange([P(1, true, 50, 0), P(2, true, 25_000, 0), P(3, true, null, 1), P(4, false, null, null, awaiting: true)]);
         NodeSnapshot n2 = Node("n2", Minutes(0));
         n2.Partitions.AddRange([P(1, false, null, null), P(2, false, null, null), P(3, false, null, null), P(4, true, 0, 0, awaiting: true)]);
-        h.Add(Minutes(0), n1, n2);
+        await h.Add(Minutes(0), n1, n2);
 
         DetectorResult result = await h.Run(new ResourcesDetector(), Minutes(1));
         Finding followers = result.Findings.Single(f => f.Subject == "followers:n1");
@@ -341,8 +341,8 @@ public class TestDetectors
         b.EngineMetrics.Add(new EngineMetric("kommander", "raft.wal.write_stalled", "", "gauge", 1, null, null, null, 1));
         b.EngineMetrics.Add(new EngineMetric("camusdb", "join.nested_loop_fallbacks", "", "counter", 4, 4, null, null, null));
         b.Variables.Add(new VariableRow("spill_enabled", "false", "true", "config", "runtime", "node"));
-        h.Add(Minutes(0), a);
-        h.Add(Minutes(10), b);
+        await h.Add(Minutes(0), a);
+        await h.Add(Minutes(10), b);
 
         DetectorResult result = await h.Run(new ResourcesDetector(), Minutes(11));
 
@@ -366,8 +366,8 @@ public class TestDetectors
             return s;
         }
 
-        h.Add(Minutes(0), Snap(0, "4", 3600));
-        h.Add(Minutes(10), Snap(10, "8", 120));
+        await h.Add(Minutes(0), Snap(0, "4", 3600));
+        await h.Add(Minutes(10), Snap(10, "8", 120));
 
         Assert.That((await h.Run(new ConfigurationDetector(), Minutes(11))).Findings, Is.Empty, "the node restarted 8 minutes after the first snapshot and read the new value then");
     }
@@ -386,8 +386,8 @@ public class TestDetectors
             return s;
         }
 
-        h.Add(Minutes(0), Snap("n1", Minutes(0), "serializable", "500000"), Snap("n2", Minutes(0), "serializable", "500000"));
-        h.Add(Minutes(10), Snap("n1", Minutes(10), "serializable", "100000"), Snap("n2", Minutes(10), "read_committed", "500000"));
+        await h.Add(Minutes(0), Snap("n1", Minutes(0), "serializable", "500000"), Snap("n2", Minutes(0), "serializable", "500000"));
+        await h.Add(Minutes(10), Snap("n1", Minutes(10), "serializable", "100000"), Snap("n2", Minutes(10), "read_committed", "500000"));
 
         DetectorResult result = await h.Run(new ConfigurationDetector(), Minutes(11));
         string[] subjects = [.. result.Findings.Select(f => f.Subject)];
@@ -403,7 +403,7 @@ public class TestDetectors
         using TestHistory h = new();
         NodeSnapshot n = Node("n1", Minutes(0));
         n.Resources = new NodeResources(1000, 30, true, null, null, null, null, null, null, null);
-        h.Add(Minutes(0), n);
+        await h.Add(Minutes(0), n);
 
         Finding f = (await h.Run(new ResourcesDetector(), Minutes(1))).Findings.Single();
         Assert.That(f.Severity, Is.EqualTo(Severity.Critical));
@@ -417,7 +417,7 @@ public class TestDetectors
         NodeSnapshot ok = Node("n1", Minutes(0), AllViews & ~Capabilities.IndexUsage);
         ok.ViewErrors["SHOW INDEX USAGE"] = "CADB0406: (line 1, col 12) Syntax error";
         NodeSnapshot down = new() { Cluster = Cluster, Node = "n2", TakenAtMs = Minutes(0), Reachable = false, Error = "connection refused" };
-        h.Add(Minutes(0), ok, down);
+        await h.Add(Minutes(0), ok, down);
 
         DetectorResult result = await h.Run(new ObservabilityDetector(), Minutes(1));
 
@@ -433,8 +433,8 @@ public class TestDetectors
         a.EngineMetrics.Add(new EngineMetric("camusdb", "statement_stats.dropped", "", "counter", 0, 0, null, null, null));
         NodeSnapshot b = Node("n1", Minutes(5));
         b.EngineMetrics.Add(new EngineMetric("camusdb", "statement_stats.dropped", "", "counter", 12, 12, null, null, null));
-        h.Add(Minutes(0), a);
-        h.Add(Minutes(5), b);
+        await h.Add(Minutes(0), a);
+        await h.Add(Minutes(5), b);
 
         DetectorResult result = await h.Run(new ObservabilityDetector(), Minutes(6));
         Finding f = result.Findings.Single(x => x.Subject == "statement_stats_full:n1");
@@ -471,14 +471,14 @@ public class TestDetectors
         DetectionEngine engine = new(h.Store, [detector]);
         h.Thresholds.ResolveAfterCleanRuns = 1;
 
-        DetectionSummary first = await engine.RunAsync(h.Context(Minutes(0)), CancellationToken.None);
+        DetectionSummary first = await engine.RunAsync(await h.Context(Minutes(0)), CancellationToken.None);
         Assert.That(first.Opened, Is.EqualTo(1));
 
         skip = true;
         for (int i = 1; i <= 5; i++)
-            await engine.RunAsync(h.Context(Minutes(i)), CancellationToken.None);
+            await engine.RunAsync(await h.Context(Minutes(i)), CancellationToken.None);
 
-        Assert.That(h.Store.ListFindings(Cluster, FindingStatus.Open, null), Has.Count.EqualTo(1));
+        Assert.That(await h.Store.ListFindingsAsync(Cluster, FindingStatus.Open, null), Has.Count.EqualTo(1));
     }
 
     [Test]
@@ -497,7 +497,7 @@ public class TestDetectors
             }),
         ]);
 
-        DetectionSummary summary = await engine.RunAsync(h.Context(Minutes(0)), CancellationToken.None);
+        DetectionSummary summary = await engine.RunAsync(await h.Context(Minutes(0)), CancellationToken.None);
 
         Assert.That(summary.Failed.Keys, Is.EqualTo(new[] { "broken" }));
         Assert.That(summary.Opened, Is.EqualTo(1));

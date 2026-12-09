@@ -47,6 +47,11 @@ public sealed class DetectionContext
 
     public required IHistoryReader History { get; init; }
 
+    /// <summary>
+    /// The time of this detection run, in Unix milliseconds. A detector reads no other clock, so a run
+    /// over the same history at the same time gives the same findings. <see cref="Monitoring.Monitor"/>
+    /// sets it from its <see cref="TimeProvider"/>.
+    /// </summary>
     public required long NowMs { get; init; }
 
     public required IReadOnlyList<NodeStatus> Nodes { get; init; }
@@ -180,7 +185,7 @@ public sealed class DetectionEngine
                 if (!reported.Add(finding.Id))
                     continue;
 
-                switch (findings.UpsertFinding(finding, context.NowMs))
+                switch (await findings.UpsertFindingAsync(finding, context.NowMs, ct).ConfigureAwait(false))
                 {
                     case UpsertOutcome.Opened:
                         summary.Opened++;
@@ -198,7 +203,9 @@ public sealed class DetectionEngine
                 }
             }
 
-            summary.Resolved += findings.MarkCleanRuns(context.Cluster.Name, detector.Name, reported, context.Thresholds.ResolveAfterCleanRuns, context.NowMs);
+            summary.Resolved += await findings
+                .MarkCleanRunsAsync(context.Cluster.Name, detector.Name, reported, context.Thresholds.ResolveAfterCleanRuns, context.NowMs, ct)
+                .ConfigureAwait(false);
         }
 
         return summary;

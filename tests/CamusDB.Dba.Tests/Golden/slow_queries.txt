@@ -1,0 +1,134 @@
+### defaults
+[
+  {
+    "database": "shop",
+    "fingerprint": "75d815e75faea0ed",
+    "normalized": "select * from orders where region = ?",
+    "sample_sql": "SELECT * FROM orders WHERE region = \u0027r44\u0027",
+    "count": 42,
+    "nodes": [
+      "n2",
+      "n1"
+    ],
+    "total_ms": 54000,
+    "max_ms": 1305,
+    "rows_read": 2100000,
+    "rows_returned": 420,
+    "full_scans": 42,
+    "spills": 6,
+    "outcomes": {
+      "completed": 42
+    },
+    "error_codes": {},
+    "last": "2026-10-10T23:59:40Z"
+  },
+  {
+    "database": "shop",
+    "fingerprint": "861fbd7f5b1d6e76",
+    "normalized": "update orders set note = ? where id = ?",
+    "sample_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 42",
+    "count": 18,
+    "nodes": [
+      "n2",
+      "n1"
+    ],
+    "total_ms": 23130,
+    "max_ms": 1303,
+    "rows_read": 900000,
+    "rows_returned": 180,
+    "full_scans": 0,
+    "spills": 2,
+    "outcomes": {
+      "failed": 18
+    },
+    "error_codes": {
+      "CADB0502": 18
+    },
+    "last": "2026-10-10T23:59:00Z"
+  }
+]
+### entries limit=3
+[
+  {
+    "node": "n2",
+    "row": {
+      "seq": 105,
+      "started_at_ms": 1791676780000,
+      "duration_ms": 1305,
+      "database": "shop",
+      "user": "app",
+      "kind": "select",
+      "rows_returned": 10,
+      "rows_read": 50000,
+      "full_scan": true,
+      "spilled": true,
+      "outcome": "completed",
+      "sql": "SELECT * FROM orders WHERE region = \u0027r44\u0027",
+      "fingerprint": "75d815e75faea0ed"
+    },
+    "started_at": "2026-10-10T23:59:40Z"
+  },
+  {
+    "node": "n1",
+    "row": {
+      "seq": 105,
+      "started_at_ms": 1791676780000,
+      "duration_ms": 1305,
+      "database": "shop",
+      "user": "app",
+      "kind": "select",
+      "rows_returned": 10,
+      "rows_read": 50000,
+      "full_scan": true,
+      "spilled": true,
+      "outcome": "completed",
+      "sql": "SELECT * FROM orders WHERE region = \u0027r44\u0027",
+      "fingerprint": "75d815e75faea0ed"
+    },
+    "started_at": "2026-10-10T23:59:40Z"
+  },
+  {
+    "node": "n2",
+    "row": {
+      "seq": 104,
+      "started_at_ms": 1791676760000,
+      "duration_ms": 1304,
+      "database": "shop",
+      "user": "app",
+      "kind": "select",
+      "rows_returned": 10,
+      "rows_read": 50000,
+      "full_scan": true,
+      "spilled": false,
+      "outcome": "completed",
+      "sql": "SELECT * FROM orders WHERE region = \u0027r43\u0027",
+      "fingerprint": "75d815e75faea0ed"
+    },
+    "started_at": "2026-10-10T23:59:20Z"
+  }
+]
+### 6 days, database, limit=1
+[
+  {
+    "database": "shop",
+    "fingerprint": "75d815e75faea0ed",
+    "normalized": "select * from orders where region = ?",
+    "sample_sql": "SELECT * FROM orders WHERE region = \u0027r44\u0027",
+    "count": 114,
+    "nodes": [
+      "n2",
+      "n1"
+    ],
+    "total_ms": 143460,
+    "max_ms": 1305,
+    "rows_read": 5700000,
+    "rows_returned": 1140,
+    "full_scans": 114,
+    "spills": 16,
+    "outcomes": {
+      "completed": 114
+    },
+    "error_codes": {},
+    "last": "2026-10-10T23:59:40Z"
+  }
+]

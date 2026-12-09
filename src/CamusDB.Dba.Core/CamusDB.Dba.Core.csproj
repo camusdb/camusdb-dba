@@ -1,14 +1,16 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+    <IsPackable>true</IsPackable>
+    <!-- A host reads the rules of each store method in its editor. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>CamusDB.Dba.Core</PackageId>
+    <Description>The collector, the detectors and the tool logic of the CamusDB DBA agent, for a host application that supplies its own stores and its own agent runtime.</Description>
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The oldest client that works. A host that references a newer one gets the newer one. -->
     <PackageReference Include="CamusDB.Client" Version="0.19.12" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

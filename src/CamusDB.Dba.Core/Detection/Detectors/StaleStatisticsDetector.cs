@@ -39,16 +39,16 @@ public sealed class StaleStatisticsDetector : IDetector
         "auto_analyze_max_rows_per_second",
     ];
 
-    public Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
+    public async Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
     {
         Config.Thresholds t = context.Thresholds;
         long lookback = context.HoursAgo(Math.Max(24, t.StaleStatsMinHours * 4));
-        IReadOnlyList<TableStatsHistory> tables = context.History.LatestTableStats(context.Cluster.Name, lookback);
+        IReadOnlyList<TableStatsHistory> tables = await context.History.LatestTableStatsAsync(context.Cluster.Name, lookback, ct).ConfigureAwait(false);
 
         if (tables.Count == 0)
-            return Task.FromResult(DetectorResult.Skipped("no table statistics collected yet"));
+            return DetectorResult.Skipped("no table statistics collected yet");
 
-        Dictionary<string, string?> autoAnalyze = context.History.Variables(context.Cluster.Name, "auto_analyze%")
+        Dictionary<string, string?> autoAnalyze = (await context.History.VariablesAsync(context.Cluster.Name, "auto_analyze%", ct).ConfigureAwait(false))
             .GroupBy(v => v.Name)
             .ToDictionary(g => g.Key, g => g.First().Value);
 
@@ -116,6 +116,6 @@ public sealed class StaleStatisticsDetector : IDetector
             });
         }
 
-        return Task.FromResult(result);
+        return result;
     }
 }

@@ -39,33 +39,33 @@ public sealed class ContentionDetector : IDetector
 
     public string Name => "contention";
 
-    public Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
+    public async Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
     {
         Config.Thresholds t = context.Thresholds;
         long from = context.MinutesAgo(t.RecentWindowMinutes);
         DetectorResult result = new();
 
         if (context.AllReachableHave(Capabilities.StatementStats))
-            AddShapeRetries(context, result, from);
+            await AddShapeRetriesAsync(context, result, from, ct).ConfigureAwait(false);
 
         if (context.AllReachableHave(Capabilities.EngineStats))
-            AddNodeCounters(context, result, from);
+            await AddNodeCountersAsync(context, result, from, ct).ConfigureAwait(false);
 
         if (context.AllReachableHave(Capabilities.SlowQueries))
-            AddFailedSlowQueries(context, result, from);
+            await AddFailedSlowQueriesAsync(context, result, from, ct).ConfigureAwait(false);
 
         if (context.AllReachableHave(Capabilities.RunningQueries))
             AddLongWrites(context, result);
 
         if (context.AllReachableHave(Capabilities.Transactions))
-            AddIdleTransactions(context, result);
+            await AddIdleTransactionsAsync(context, result, ct).ConfigureAwait(false);
 
-        return Task.FromResult(result);
+        return result;
     }
 
-    private void AddShapeRetries(DetectionContext context, DetectorResult result, long from)
+    private async Task AddShapeRetriesAsync(DetectionContext context, DetectorResult result, long from, CancellationToken ct)
     {
-        foreach (StatementWindow w in context.History.StatementWindows(context.Cluster.Name, from, context.NowMs + 1))
+        foreach (StatementWindow w in await context.History.StatementWindowsAsync(context.Cluster.Name, from, context.NowMs + 1, ct: ct).ConfigureAwait(false))
         {
             if (w.Retries < 5 || (double)w.Retries / Math.Max(1, w.Calls) < context.Thresholds.ContentionRetryShare)
                 continue;
@@ -108,13 +108,13 @@ public sealed class ContentionDetector : IDetector
         }
     }
 
-    private void AddNodeCounters(DetectionContext context, DetectorResult result, long from)
+    private async Task AddNodeCountersAsync(DetectionContext context, DetectorResult result, long from, CancellationToken ct)
     {
         double minutes = Math.Max(1, (context.NowMs - from) / 60_000.0);
 
-        IReadOnlyList<MetricWindow> conflicts = context.History.MetricWindows(context.Cluster.Name, "kahuna.transactions.range_lock_acquire_intent_conflicts", from, context.NowMs + 1);
-        IReadOnlyList<MetricWindow> retryWaits = context.History.MetricWindows(context.Cluster.Name, "kahuna.kv.retry_waits", from, context.NowMs + 1);
-        IReadOnlyList<MetricWindow> admission = context.History.MetricWindows(context.Cluster.Name, "kahuna.tx_admission.", from, context.NowMs + 1);
+        IReadOnlyList<MetricWindow> conflicts = await context.History.MetricWindowsAsync(context.Cluster.Name, "kahuna.transactions.range_lock_acquire_intent_conflicts", from, context.NowMs + 1, ct).ConfigureAwait(false);
+        IReadOnlyList<MetricWindow> retryWaits = await context.History.MetricWindowsAsync(context.Cluster.Name, "kahuna.kv.retry_waits", from, context.NowMs + 1, ct).ConfigureAwait(false);
+        IReadOnlyList<MetricWindow> admission = await context.History.MetricWindowsAsync(context.Cluster.Name, "kahuna.tx_admission.", from, context.NowMs + 1, ct).ConfigureAwait(false);
 
         foreach (IGrouping<string, MetricWindow> node in conflicts.Concat(retryWaits).Concat(admission).GroupBy(m => m.Node))
         {
@@ -166,9 +166,9 @@ public sealed class ContentionDetector : IDetector
         }
     }
 
-    private void AddFailedSlowQueries(DetectionContext context, DetectorResult result, long from)
+    private async Task AddFailedSlowQueriesAsync(DetectionContext context, DetectorResult result, long from, CancellationToken ct)
     {
-        var groups = context.History.SlowQueries(context.Cluster.Name, from, context.NowMs + 1)
+        var groups = (await context.History.SlowQueriesAsync(context.Cluster.Name, from, context.NowMs + 1, ct: ct).ConfigureAwait(false))
             .Select(x => x.Row)
             .Where(r => r.Outcome == "failed" && r.ErrorCode is not null && RetryableCodes.Contains(r.ErrorCode))
             .GroupBy(r => (r.Database, r.Fingerprint))
@@ -247,7 +247,7 @@ public sealed class ContentionDetector : IDetector
     /// time, so a client that sends one statement a minute can hold its locks for hours. The age
     /// decides the severity for that reason.
     /// </summary>
-    private void AddIdleTransactions(DetectionContext context, DetectorResult result)
+    private async Task AddIdleTransactionsAsync(DetectionContext context, DetectorResult result, CancellationToken ct)
     {
         double minIdleMs = context.Thresholds.IdleTransactionMinSeconds * 1000;
 
@@ -264,7 +264,7 @@ public sealed class ContentionDetector : IDetector
             double oldestSeconds = Math.Round(idle.Max(t => t.AgeMs) / 1000);
             long keys = idle.Sum(t => t.ModifiedKeys);
 
-            string? timeout = context.History.Variables(context.Cluster.Name, "transaction_idle_timeout_ms")
+            string? timeout = (await context.History.VariablesAsync(context.Cluster.Name, "transaction_idle_timeout_ms", ct).ConfigureAwait(false))
                 .FirstOrDefault(v => v.Node == node.Node)?.Value;
 
             result.Findings.Add(new Finding

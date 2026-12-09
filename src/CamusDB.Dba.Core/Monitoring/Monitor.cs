@@ -34,6 +34,10 @@ public sealed record CycleResult(
 ///
 /// <para><b>One failing cluster does not stop the others.</b> Each cluster's cycle catches its own
 /// errors and reports them in its log line.</para>
+///
+/// <para><b>In a host application.</b> With <c>runAgent: false</c> the monitor starts no process and reads
+/// no file. It takes no lock between processes: a host with two replicas must let one of them run the
+/// cycles, or both store each snapshot.</para>
 /// </summary>
 public sealed class Monitor
 {
@@ -49,13 +53,23 @@ public sealed class Monitor
 
     private readonly AgentLauncher launcher;
 
+    private readonly TimeProvider time;
+
+    /// <summary>Guards <see cref="agentRuns"/>. Not a lock, because the check awaits the finding store.</summary>
+    private readonly SemaphoreSlim agentGate = new(1, 1);
+
     private readonly Dictionary<string, Task> agentRuns = new(StringComparer.Ordinal);
 
     private long cycle;
 
     private long lastPruneMs;
 
-    public Monitor(DbaConfig config, DbaBackends backends, INodeClientFactory clients, DetectionEngine? engine = null)
+    /// <param name="config">The clusters, the interval and the thresholds.</param>
+    /// <param name="backends">The stores. <see cref="DbaBackends.Sink"/> must not be null.</param>
+    /// <param name="clients">Builds the node clients.</param>
+    /// <param name="engine">The detectors to run. All of them when null.</param>
+    /// <param name="time">The clock of the cycles, the snapshots and the findings. The system clock when null.</param>
+    public Monitor(DbaConfig config, DbaBackends backends, INodeClientFactory clients, DetectionEngine? engine = null, TimeProvider? time = null)
     {
         if (backends.Sink is null)
             throw new ArgumentException("The configured backends need no collector: they read history from its source. Run detection instead of collection.", nameof(backends));
@@ -63,9 +77,10 @@ public sealed class Monitor
         this.config = config;
         this.backends = backends;
         this.clients = clients;
-        collector = new SnapshotCollector(config, clients);
+        this.time = time ?? TimeProvider.System;
+        collector = new SnapshotCollector(config, clients, this.time);
         this.engine = engine ?? new DetectionEngine(backends.Findings);
-        launcher = new AgentLauncher(config, backends.Findings);
+        launcher = new AgentLauncher(config, backends.Findings, this.time);
     }
 
     /// <summary>Runs one collection and detection cycle over every cluster.</summary>
@@ -92,12 +107,20 @@ public sealed class Monitor
             }
         }
 
-        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long now = time.GetUtcNow().ToUnixTimeMilliseconds();
 
         if (now - lastPruneMs > 3_600_000)
         {
-            backends.Sink!.Prune(now - config.RetentionDays * 86_400_000L);
-            lastPruneMs = now;
+            try
+            {
+                await backends.Sink!.PruneAsync(now - config.RetentionDays * 86_400_000L, ct).ConfigureAwait(false);
+                lastPruneMs = now;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // A store behind a network can fail here. The next cycle tries again, and collection goes on.
+                log?.Invoke($"prune failed: {ex.Message}");
+            }
         }
 
         return results;
@@ -107,7 +130,7 @@ public sealed class Monitor
     public async Task<CycleResult> RunClusterAsync(ClusterConfig cluster, bool tableStats, bool runAgent, Action<string>? log, CancellationToken ct)
     {
         ClusterSnapshot snapshot = await collector.CollectAsync(cluster, tableStats, ct).ConfigureAwait(false);
-        backends.Sink!.Store(snapshot);
+        await backends.Sink!.StoreAsync(snapshot, ct).ConfigureAwait(false);
 
         DetectionContext context = new()
         {
@@ -115,14 +138,14 @@ public sealed class Monitor
             Thresholds = config.Thresholds,
             History = backends.History,
             NowMs = snapshot.TakenAtMs,
-            Nodes = backends.History.LatestNodeStatus(cluster.Name),
+            Nodes = await backends.History.LatestNodeStatusAsync(cluster.Name, ct).ConfigureAwait(false),
             Clients = clients.Create(cluster),
         };
 
         DetectionSummary detection = await engine.RunAsync(context, ct).ConfigureAwait(false);
 
         if (runAgent && config.Agent.Enabled)
-            StartAgentIfNeeded(cluster.Name, log, ct);
+            await StartAgentIfNeededAsync(cluster.Name, log, ct).ConfigureAwait(false);
 
         CycleResult result = new(
             cluster.Name,
@@ -136,14 +159,16 @@ public sealed class Monitor
         return result;
     }
 
-    private void StartAgentIfNeeded(string cluster, Action<string>? log, CancellationToken ct)
+    private async Task StartAgentIfNeededAsync(string cluster, Action<string>? log, CancellationToken ct)
     {
-        lock (agentRuns)
+        await agentGate.WaitAsync(ct).ConfigureAwait(false);
+
+        try
         {
             if (agentRuns.TryGetValue(cluster, out Task? running) && !running.IsCompleted)
                 return;
 
-            List<StoredFinding> eligible = launcher.Eligible(cluster, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            List<StoredFinding> eligible = await launcher.EligibleAsync(cluster, ct).ConfigureAwait(false);
 
             if (eligible.Count == 0)
                 return;
@@ -156,12 +181,16 @@ public sealed class Monitor
                 log?.Invoke($"[{cluster}] agent run finished with exit code {code}");
             }, ct);
         }
+        finally
+        {
+            agentGate.Release();
+        }
     }
 
     /// <summary>Runs cycles until <paramref name="ct"/> is cancelled.</summary>
     public async Task RunForeverAsync(bool runAgent, Action<string>? log, CancellationToken ct)
     {
-        using PeriodicTimer timer = new(TimeSpan.FromSeconds(config.CollectIntervalSeconds));
+        using PeriodicTimer timer = new(TimeSpan.FromSeconds(config.CollectIntervalSeconds), time);
 
         do
         {

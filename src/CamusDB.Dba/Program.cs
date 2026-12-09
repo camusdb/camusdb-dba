@@ -14,6 +14,7 @@ using CamusDB.Dba.Core.Monitoring;
 using CamusDB.Dba.Core.Reporting;
 using CamusDB.Dba.Core.History;
 using CamusDB.Dba.Mcp;
+using CamusDB.Dba.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -84,20 +85,16 @@ if (command == "mcp")
     builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
     builder.Logging.SetMinimumLevel(LogLevel.Warning);
 
-    builder.Services.AddSingleton(config);
-    builder.Services.AddSingleton(_ => DbaBackends.FromConfig(config));
-    builder.Services.AddSingleton<INodeClientFactory>(new CamusNodeClientFactory(config));
-
     builder.Services
         .AddMcpServer()
         .WithStdioServerTransport()
-        .WithTools<DbaTools>();
+        .WithDbaTools(config, () => SqliteBackends.FromConfig(config), new CamusNodeClientFactory(config));
 
     await builder.Build().RunAsync();
     return 0;
 }
 
-using DbaBackends backends = DbaBackends.FromConfig(config);
+using DbaBackends backends = SqliteBackends.FromConfig(config);
 CamusNodeClientFactory clients = new(config);
 using CancellationTokenSource cts = new();
 Console.CancelKeyPress += (_, e) =>
@@ -148,7 +145,7 @@ switch (command)
                 Thresholds = config.Thresholds,
                 History = backends.History,
                 NowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                Nodes = backends.History.LatestNodeStatus(cluster.Name),
+                Nodes = await backends.History.LatestNodeStatusAsync(cluster.Name, cts.Token),
                 Clients = clients.Create(cluster),
             };
 
@@ -163,7 +160,7 @@ switch (command)
 
     case "findings":
     {
-        IReadOnlyList<StoredFinding> findings = backends.Findings.ListFindings(Option("--cluster"), Flag("--all") ? null : FindingStatus.Open, null, 500);
+        IReadOnlyList<StoredFinding> findings = await backends.Findings.ListFindingsAsync(Option("--cluster"), Flag("--all") ? null : FindingStatus.Open, null, 500, cts.Token);
 
         if (Flag("--json"))
         {
@@ -182,7 +179,12 @@ switch (command)
 
     case "report":
     {
-        string text = string.Join("\n\n---\n\n", config.Clusters.Select(c => MarkdownReport.Render(backends.History, backends.Findings, c.Name, Flag("--all"))));
+        List<string> reports = [];
+
+        foreach (ClusterConfig cluster in config.Clusters)
+            reports.Add(await MarkdownReport.RenderAsync(backends.History, backends.Findings, cluster.Name, Flag("--all"), ct: cts.Token));
+
+        string text = string.Join("\n\n---\n\n", reports);
         string? path = Option("--out");
 
         if (path is null)
@@ -200,7 +202,7 @@ switch (command)
     {
         AgentLauncher launcher = new(config, backends.Findings);
         ClusterConfig cluster = config.GetCluster(Option("--cluster"));
-        List<StoredFinding> eligible = launcher.Eligible(cluster.Name, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        List<StoredFinding> eligible = await launcher.EligibleAsync(cluster.Name, cts.Token);
 
         if (eligible.Count == 0)
         {

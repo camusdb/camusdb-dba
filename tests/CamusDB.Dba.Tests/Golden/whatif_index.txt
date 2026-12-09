@@ -1,0 +1,66 @@
+### one index
+{
+  "result": {
+    "branch": "dba_whatif_BRANCH",
+    "database": "shop",
+    "sql": "SELECT * FROM orders WHERE region = \u0027emea\u0027",
+    "applied_statements": [
+      "CREATE INDEX ix_region ON orders (region)",
+      "ANALYZE orders"
+    ],
+    "before": [
+      {
+        "time_ms": 12.5,
+        "rows_read": 10000,
+        "indexes_used": [],
+        "full_scan_tables": [
+          "orders"
+        ],
+        "plan": "filter  region = \u0027emea\u0027  actual_rows=10  rows_read=0\ntable-scan  table=orders  actual_rows=10000  rows_read=10000"
+      },
+      {
+        "time_ms": 12.5,
+        "rows_read": 10000,
+        "indexes_used": [],
+        "full_scan_tables": [
+          "orders"
+        ],
+        "plan": "filter  region = \u0027emea\u0027  actual_rows=10  rows_read=0\ntable-scan  table=orders  actual_rows=10000  rows_read=10000"
+      }
+    ],
+    "after": [
+      {
+        "time_ms": 12.5,
+        "rows_read": 10000,
+        "indexes_used": [],
+        "full_scan_tables": [
+          "orders"
+        ],
+        "plan": "filter  region = \u0027emea\u0027  actual_rows=10  rows_read=0\ntable-scan  table=orders  actual_rows=10000  rows_read=10000"
+      },
+      {
+        "time_ms": 12.5,
+        "rows_read": 10000,
+        "indexes_used": [],
+        "full_scan_tables": [
+          "orders"
+        ],
+        "plan": "filter  region = \u0027emea\u0027  actual_rows=10  rows_read=0\ntable-scan  table=orders  actual_rows=10000  rows_read=10000"
+      }
+    ],
+    "median_before_ms": 12.5,
+    "median_after_ms": 12.5,
+    "rows_read_before": 10000,
+    "rows_read_after": 10000,
+    "candidate_index_used": false,
+    "branch_dropped": true,
+    "caveats": [
+      "The branch reads the parent\u0027s storage, so the timings include the production cluster\u0027s load at the time of the run.",
+      "Rows read and the access path are the stable evidence; the times are a small sample."
+    ]
+  },
+  "rows_read_reduction": 0,
+  "speedup": 1
+}
+### not an index
+McpException: A branch experiment accepts only CREATE [UNIQUE] INDEX … ON t [USING GIN] (…) or ALTER TABLE t ADD [UNIQUE] INDEX ….

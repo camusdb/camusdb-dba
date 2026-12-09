@@ -31,22 +31,22 @@ public sealed class ConfigurationDetector : IDetector
 {
     public string Name => "configuration";
 
-    public Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
+    public async Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
     {
         if (!context.AllReachableHave(Capabilities.Variables))
-            return Task.FromResult(DetectorResult.Skipped("SHOW VARIABLES is not available on every reachable node"));
+            return DetectorResult.Skipped("SHOW VARIABLES is not available on every reachable node");
 
-        IReadOnlyList<StoredVariable> variables = context.History.Variables(context.Cluster.Name);
+        IReadOnlyList<StoredVariable> variables = await context.History.VariablesAsync(context.Cluster.Name, ct: ct).ConfigureAwait(false);
         HashSet<string> reachable = new(context.ReachableNodes.Select(n => n.Node), StringComparer.Ordinal);
         variables = [.. variables.Where(v => reachable.Contains(v.Node))];
 
         DetectorResult result = new();
 
         AddDrift(context, result, variables);
-        AddPendingRestarts(context, result, variables);
+        await AddPendingRestartsAsync(context, result, variables, ct).ConfigureAwait(false);
         AddRiskyValues(context, result, variables);
 
-        return Task.FromResult(result);
+        return result;
     }
 
     private void AddDrift(DetectionContext context, DetectorResult result, IReadOnlyList<StoredVariable> variables)
@@ -87,14 +87,14 @@ public sealed class ConfigurationDetector : IDetector
 
     private static int ReachableCount(DetectionContext context) => context.ReachableNodes.Count();
 
-    private void AddPendingRestarts(DetectionContext context, DetectorResult result, IReadOnlyList<StoredVariable> variables)
+    private async Task AddPendingRestartsAsync(DetectionContext context, DetectorResult result, IReadOnlyList<StoredVariable> variables, CancellationToken ct)
     {
         Dictionary<string, string?> mutability = variables
             .GroupBy(v => v.Name)
             .ToDictionary(g => g.Key, g => g.First().Mutability);
 
         IReadOnlyList<VariableChange> changes =
-            context.History.VariableChanges(context.Cluster.Name, context.HoursAgo(24 * 30), context.NowMs + 1);
+            await context.History.VariableChangesAsync(context.Cluster.Name, context.HoursAgo(24 * 30), context.NowMs + 1, ct).ConfigureAwait(false);
 
         foreach (NodeStatus node in context.ReachableNodes)
         {
@@ -103,11 +103,21 @@ public sealed class ConfigurationDetector : IDetector
 
             long startedMs = node.TakenAtMs - uptime * 1000;
 
-            IReadOnlyList<VariableChange> pending = [.. changes
-                .Where(c => c.Node == node.Node && c.ChangedMs > startedMs && mutability.GetValueOrDefault(c.Name) == "restart")
-                .Where(c => context.History.Restarts(context.Cluster.Name, c.ChangedMs, c.ChangedMs + 1).GetValueOrDefault(c.Node) == 0)
-                .GroupBy(c => c.Name)
-                .Select(g => g.First())];
+            // The newest change of each setting that did not come together with a restart.
+            List<VariableChange> pending = [];
+
+            foreach (VariableChange change in changes
+                .Where(c => c.Node == node.Node && c.ChangedMs > startedMs && mutability.GetValueOrDefault(c.Name) == "restart"))
+            {
+                if (pending.Exists(p => p.Name == change.Name))
+                    continue;
+
+                IReadOnlyDictionary<string, long> restarts =
+                    await context.History.RestartsAsync(context.Cluster.Name, change.ChangedMs, change.ChangedMs + 1, ct).ConfigureAwait(false);
+
+                if (restarts.GetValueOrDefault(change.Node) == 0)
+                    pending.Add(change);
+            }
 
             if (pending.Count == 0)
                 continue;

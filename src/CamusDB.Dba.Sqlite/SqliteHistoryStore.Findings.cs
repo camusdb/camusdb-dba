@@ -8,9 +8,10 @@
 using System.Text.Json;
 using CamusDB.Dba.Core.Config;
 using CamusDB.Dba.Core.Detection;
+using CamusDB.Dba.Core.History;
 using Microsoft.Data.Sqlite;
 
-namespace CamusDB.Dba.Core.History.Sqlite;
+namespace CamusDB.Dba.Sqlite;
 
 public sealed partial class SqliteHistoryStore
 {
@@ -41,7 +42,10 @@ public sealed partial class SqliteHistoryStore
     /// suppressed one keeps its status and only refreshes its evidence, because an operator
     /// already decided it is not a problem.
     /// </summary>
-    public UpsertOutcome UpsertFinding(Finding finding, long nowMs)
+    public Task<UpsertOutcome> UpsertFindingAsync(Finding finding, long nowMs, CancellationToken ct = default) =>
+        Complete(() => InTransaction(() => UpsertFinding(finding, nowMs)), ct);
+
+    private UpsertOutcome UpsertFinding(Finding finding, long nowMs)
     {
         StoredFinding? existing = GetFinding(finding.Id);
         string evidence = finding.Evidence.ToJsonString();
@@ -85,7 +89,10 @@ public sealed partial class SqliteHistoryStore
     /// A detector that could not run (its view is absent) must not call this, or its findings would
     /// resolve because nobody looked.
     /// </summary>
-    public int MarkCleanRuns(string cluster, string detector, IReadOnlySet<string> reportedIds, int resolveAfter, long nowMs)
+    public Task<int> MarkCleanRunsAsync(string cluster, string detector, IReadOnlySet<string> reportedIds, int resolveAfter, long nowMs, CancellationToken ct = default) =>
+        Complete(() => InTransaction(() => MarkCleanRuns(cluster, detector, reportedIds, resolveAfter, nowMs)), ct);
+
+    private int MarkCleanRuns(string cluster, string detector, IReadOnlySet<string> reportedIds, int resolveAfter, long nowMs)
     {
         List<string> open = Query("SELECT id FROM findings WHERE cluster = $c AND detector = $d AND status IN ('open', 'acknowledged')",
             r => r.GetString(0), ("$c", cluster), ("$d", detector));
@@ -107,44 +114,50 @@ public sealed partial class SqliteHistoryStore
         return resolved;
     }
 
-    public StoredFinding? GetFinding(string id) =>
+    public Task<StoredFinding?> GetFindingAsync(string id, CancellationToken ct = default) => Complete(() => GetFinding(id), ct);
+
+    private StoredFinding? GetFinding(string id) =>
         Query($"SELECT {FindingColumns} FROM findings WHERE id = $id", ReadFinding, ("$id", id)).FirstOrDefault();
 
     /// <summary>Lists findings, most severe and most recent first.</summary>
-    public IReadOnlyList<StoredFinding> ListFindings(string? cluster, FindingStatus? status, Severity? minSeverity, int limit = 100)
-    {
-        List<StoredFinding> all = Query($"""
-            SELECT {FindingColumns} FROM findings
-            WHERE ($c IS NULL OR cluster = $c) AND ($s IS NULL OR status = $s)
-            ORDER BY last_seen_ms DESC
-            """, ReadFinding, ("$c", cluster), ("$s", status?.ToString().ToLowerInvariant()));
+    public Task<IReadOnlyList<StoredFinding>> ListFindingsAsync(string? cluster, FindingStatus? status, Severity? minSeverity, int limit = 100, CancellationToken ct = default) =>
+        Complete<IReadOnlyList<StoredFinding>>(() =>
+        {
+            List<StoredFinding> all = Query($"""
+                SELECT {FindingColumns} FROM findings
+                WHERE ($c IS NULL OR cluster = $c) AND ($s IS NULL OR status = $s)
+                ORDER BY last_seen_ms DESC
+                """, ReadFinding, ("$c", cluster), ("$s", status?.ToString().ToLowerInvariant()));
 
-        return [.. all
-            .Where(f => minSeverity is null || f.Severity >= minSeverity)
-            .OrderByDescending(f => f.Severity)
-            .ThenByDescending(f => f.LastSeenMs)
-            .Take(limit)];
-    }
+            return [.. all
+                .Where(f => minSeverity is null || f.Severity >= minSeverity)
+                .OrderByDescending(f => f.Severity)
+                .ThenByDescending(f => f.LastSeenMs)
+                .Take(limit)];
+        }, ct);
 
-    /// <summary>Sets a finding's status and an operator note.</summary>
-    public bool SetFindingStatus(string id, FindingStatus status, string? note)
-    {
-        if (GetFinding(id) is null)
-            return false;
+    /// <inheritdoc/>
+    public Task<bool> SetFindingStatusAsync(string id, FindingStatus status, string? note, CancellationToken ct = default) =>
+        Complete(() =>
+        {
+            if (GetFinding(id) is null)
+                return false;
 
-        Execute("UPDATE findings SET status = $s, note = COALESCE($n, note) WHERE id = $id",
-            ("$id", id), ("$s", status.ToString().ToLowerInvariant()), ("$n", note));
-        return true;
-    }
+            Execute("UPDATE findings SET status = $s, note = COALESCE($n, note) WHERE id = $id",
+                ("$id", id), ("$s", status.ToString().ToLowerInvariant()), ("$n", note));
+            return true;
+        }, ct);
 
-    public void MarkAgentRun(IEnumerable<string> findingIds, long nowMs)
-    {
-        foreach (string id in findingIds)
-            Execute("UPDATE findings SET last_agent_run_ms = $t WHERE id = $id", ("$id", id), ("$t", nowMs));
-    }
+    /// <inheritdoc/>
+    public Task MarkAgentRunAsync(IEnumerable<string> findingIds, long nowMs, CancellationToken ct = default) =>
+        Complete(() =>
+        {
+            foreach (string id in findingIds)
+                Execute("UPDATE findings SET last_agent_run_ms = $t WHERE id = $id", ("$id", id), ("$t", nowMs));
+        }, ct);
 
-    /// <summary>Stores a recommendation and returns its id.</summary>
-    public long AddRecommendation(
+    /// <inheritdoc/>
+    public Task<long> AddRecommendationAsync(
         string findingId,
         string author,
         string summary,
@@ -154,22 +167,25 @@ public sealed partial class SqliteHistoryStore
         string risk,
         string verification,
         string confidence,
-        long nowMs)
-    {
-        if (GetFinding(findingId) is null)
-            throw new ArgumentException($"No finding with id '{findingId}'.");
+        long nowMs,
+        CancellationToken ct = default) =>
+        Complete(() =>
+        {
+            if (GetFinding(findingId) is null)
+                throw new ArgumentException($"No finding with id '{findingId}'.");
 
-        return Query("""
-            INSERT INTO recommendations (finding_id, created_ms, author, summary, diagnosis, actions, evidence, risk, verification, confidence, status)
-            VALUES ($f, $t, $a, $s, $d, $ac, $e, $r, $v, $c, 'proposed') RETURNING id
-            """, r => r.GetInt64(0),
-            ("$f", findingId), ("$t", nowMs), ("$a", author), ("$s", summary), ("$d", diagnosis),
-            ("$ac", JsonSerializer.Serialize(actions, DbaConfig.JsonOptions)), ("$e", evidence), ("$r", risk), ("$v", verification),
-            ("$c", confidence))[0];
-    }
+            return Query("""
+                INSERT INTO recommendations (finding_id, created_ms, author, summary, diagnosis, actions, evidence, risk, verification, confidence, status)
+                VALUES ($f, $t, $a, $s, $d, $ac, $e, $r, $v, $c, 'proposed') RETURNING id
+                """, r => r.GetInt64(0),
+                ("$f", findingId), ("$t", nowMs), ("$a", author), ("$s", summary), ("$d", diagnosis),
+                ("$ac", JsonSerializer.Serialize(actions, DbaConfig.JsonOptions)), ("$e", evidence), ("$r", risk), ("$v", verification),
+                ("$c", confidence))[0];
+        }, ct);
 
-    public IReadOnlyList<Recommendation> ListRecommendations(string? findingId, string? cluster = null, int limit = 100) =>
-        Query("""
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<Recommendation>> ListRecommendationsAsync(string? findingId, string? cluster = null, int limit = 100, CancellationToken ct = default) =>
+        QueryAsync("""
             SELECT r.id, r.finding_id, r.created_ms, r.author, r.summary, r.diagnosis, r.actions, r.evidence, r.risk, r.verification, r.confidence, r.status
             FROM recommendations r JOIN findings f ON f.id = r.finding_id
             WHERE ($f IS NULL OR r.finding_id = $f) AND ($c IS NULL OR f.cluster = $c)
@@ -178,22 +194,26 @@ public sealed partial class SqliteHistoryStore
                 r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
                 JsonSerializer.Deserialize<List<RecommendedAction>>(r.GetString(6), DbaConfig.JsonOptions) ?? [],
                 r.GetString(7), r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11)),
-            ("$f", findingId), ("$c", cluster), ("$l", limit));
+            ct, ("$f", findingId), ("$c", cluster), ("$l", limit));
 
-    public bool SetRecommendationStatus(long id, string status)
-    {
-        if (Scalar<long?>("SELECT id FROM recommendations WHERE id = $id", ("$id", id)) is null)
-            return false;
+    /// <inheritdoc/>
+    public Task<bool> SetRecommendationStatusAsync(long id, string status, CancellationToken ct = default) =>
+        Complete(() =>
+        {
+            if (Scalar<long?>("SELECT id FROM recommendations WHERE id = $id", ("$id", id)) is null)
+                return false;
 
-        Execute("UPDATE recommendations SET status = $s WHERE id = $id", ("$id", id), ("$s", status));
-        return true;
-    }
+            Execute("UPDATE recommendations SET status = $s WHERE id = $id", ("$id", id), ("$s", status));
+            return true;
+        }, ct);
 
-    public long StartAgentRun(string cluster, string command, IEnumerable<string> findingIds, long nowMs) =>
-        Query("INSERT INTO agent_runs (cluster, started_ms, command, finding_ids) VALUES ($c, $t, $cmd, $f) RETURNING id",
-            r => r.GetInt64(0), ("$c", cluster), ("$t", nowMs), ("$cmd", command), ("$f", JsonSerializer.Serialize(findingIds)))[0];
+    /// <inheritdoc/>
+    public Task<long> StartAgentRunAsync(string cluster, string command, IEnumerable<string> findingIds, long nowMs, CancellationToken ct = default) =>
+        Complete(() => Query("INSERT INTO agent_runs (cluster, started_ms, command, finding_ids) VALUES ($c, $t, $cmd, $f) RETURNING id",
+            r => r.GetInt64(0), ("$c", cluster), ("$t", nowMs), ("$cmd", command), ("$f", JsonSerializer.Serialize(findingIds)))[0], ct);
 
-    public void FinishAgentRun(long id, int exitCode, string output, long nowMs) =>
-        Execute("UPDATE agent_runs SET finished_ms = $t, exit_code = $e, output = $o WHERE id = $id",
-            ("$id", id), ("$t", nowMs), ("$e", exitCode), ("$o", output.Length > 20000 ? output[^20000..] : output));
+    /// <inheritdoc/>
+    public Task FinishAgentRunAsync(long id, int exitCode, string output, long nowMs, CancellationToken ct = default) =>
+        Complete(() => Execute("UPDATE agent_runs SET finished_ms = $t, exit_code = $e, output = $o WHERE id = $id",
+            ("$id", id), ("$t", nowMs), ("$e", exitCode), ("$o", output.Length > 20000 ? output[^20000..] : output)), ct);
 }

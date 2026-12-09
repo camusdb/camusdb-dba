@@ -27,37 +27,37 @@ public sealed class LatencyDetector : IDetector
 {
     public string Name => "latency";
 
-    public Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
+    public async Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
     {
         Config.Thresholds t = context.Thresholds;
         long recentFrom = context.MinutesAgo(t.RecentWindowMinutes);
         long baselineFrom = recentFrom - (long)(t.BaselineHours * 3_600_000);
 
-        long? firstSnapshot = context.History.HistoryStartMs(context.Cluster.Name);
+        long? firstSnapshot = await context.History.HistoryStartMsAsync(context.Cluster.Name, ct).ConfigureAwait(false);
 
         if (firstSnapshot is null || firstSnapshot > recentFrom - t.RecentWindowMinutes * 60_000L)
-            return Task.FromResult(DetectorResult.Skipped("not enough history for a baseline yet"));
+            return DetectorResult.Skipped("not enough history for a baseline yet");
 
         DetectorResult result = new();
 
         if (context.AllReachableHave(Capabilities.StatementStats))
-            AddRegressions(context, result, recentFrom, baselineFrom);
+            await AddRegressionsAsync(context, result, recentFrom, baselineFrom, ct).ConfigureAwait(false);
 
         if (context.AllReachableHave(Capabilities.SlowQueries))
-            AddSlowLogSpike(context, result, recentFrom, baselineFrom);
+            await AddSlowLogSpikeAsync(context, result, recentFrom, baselineFrom, ct).ConfigureAwait(false);
 
-        return Task.FromResult(result);
+        return result;
     }
 
-    private void AddRegressions(DetectionContext context, DetectorResult result, long recentFrom, long baselineFrom)
+    private async Task AddRegressionsAsync(DetectionContext context, DetectorResult result, long recentFrom, long baselineFrom, CancellationToken ct)
     {
         Config.Thresholds t = context.Thresholds;
 
-        Dictionary<(string, string), StatementWindow> baseline = context.History
-            .StatementWindows(context.Cluster.Name, baselineFrom, recentFrom)
+        Dictionary<(string, string), StatementWindow> baseline = (await context.History
+            .StatementWindowsAsync(context.Cluster.Name, baselineFrom, recentFrom, ct: ct).ConfigureAwait(false))
             .ToDictionary(w => (w.Database, w.ShapeId));
 
-        foreach (StatementWindow recent in context.History.StatementWindows(context.Cluster.Name, recentFrom, context.NowMs + 1))
+        foreach (StatementWindow recent in await context.History.StatementWindowsAsync(context.Cluster.Name, recentFrom, context.NowMs + 1, ct: ct).ConfigureAwait(false))
         {
             if (!baseline.TryGetValue((recent.Database, recent.ShapeId), out StatementWindow? before))
                 continue;
@@ -133,17 +133,17 @@ public sealed class LatencyDetector : IDetector
         plan_changes = w.PlanChanges,
     };
 
-    private void AddSlowLogSpike(DetectionContext context, DetectorResult result, long recentFrom, long baselineFrom)
+    private async Task AddSlowLogSpikeAsync(DetectionContext context, DetectorResult result, long recentFrom, long baselineFrom, CancellationToken ct)
     {
         Config.Thresholds t = context.Thresholds;
 
-        List<SlowQueryRow> recent = [.. context.History.SlowQueries(context.Cluster.Name, recentFrom, context.NowMs + 1)
+        List<SlowQueryRow> recent = [.. (await context.History.SlowQueriesAsync(context.Cluster.Name, recentFrom, context.NowMs + 1, ct: ct).ConfigureAwait(false))
             .Select(x => x.Row).Where(r => !r.Kind.StartsWith("show", StringComparison.Ordinal))];
 
         if (recent.Count < t.SlowLogSpikeMinEntries)
             return;
 
-        long baselineCount = context.History.SlowQueries(context.Cluster.Name, baselineFrom, recentFrom, int.MaxValue)
+        long baselineCount = (await context.History.SlowQueriesAsync(context.Cluster.Name, baselineFrom, recentFrom, int.MaxValue, ct).ConfigureAwait(false))
             .Count(x => !x.Row.Kind.StartsWith("show", StringComparison.Ordinal));
 
         double recentMinutes = (context.NowMs - recentFrom) / 60_000.0;

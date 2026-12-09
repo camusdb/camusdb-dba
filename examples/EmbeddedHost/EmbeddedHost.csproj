@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- A host outside this repository uses PackageReference for both. CamusDB.Dba.Testing is here only for
+         its in-memory stores: a real host has its own implementation of the three interfaces. -->
+    <ProjectReference Include="..\..\src\CamusDB.Dba.Core\CamusDB.Dba.Core.csproj" />
+    <ProjectReference Include="..\..\src\CamusDB.Dba.Testing\CamusDB.Dba.Testing.csproj" />
+  </ItemGroup>
+
+</Project>

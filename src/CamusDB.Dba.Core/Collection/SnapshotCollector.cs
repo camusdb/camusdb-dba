@@ -40,10 +40,16 @@ public sealed class SnapshotCollector
 
     private readonly INodeClientFactory clients;
 
-    public SnapshotCollector(DbaConfig config, INodeClientFactory clients)
+    private readonly TimeProvider time;
+
+    /// <param name="config">The database filters and the prefix of the experiment branches.</param>
+    /// <param name="clients">Builds one client per node.</param>
+    /// <param name="time">The clock that stamps a snapshot. The system clock when null.</param>
+    public SnapshotCollector(DbaConfig config, INodeClientFactory clients, TimeProvider? time = null)
     {
         this.config = config;
         this.clients = clients;
+        this.time = time ?? TimeProvider.System;
     }
 
     /// <summary>Reads one snapshot of <paramref name="cluster"/>.</summary>
@@ -53,7 +59,7 @@ public sealed class SnapshotCollector
     /// </param>
     public async Task<ClusterSnapshot> CollectAsync(ClusterConfig cluster, bool includeTableStats, CancellationToken ct)
     {
-        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long now = time.GetUtcNow().ToUnixTimeMilliseconds();
         ClusterSnapshot snapshot = new() { Cluster = cluster.Name, TakenAtMs = now };
 
         IReadOnlyList<INodeClient> nodes = clients.Create(cluster);

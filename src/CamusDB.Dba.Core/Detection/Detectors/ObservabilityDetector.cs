@@ -32,7 +32,7 @@ public sealed class ObservabilityDetector : IDetector
         ("engine_metrics_enabled", "engine metrics: contention and Raft health detection"),
     ];
 
-    public Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
+    public async Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
     {
         DetectorResult result = new();
         string cluster = context.Cluster.Name;
@@ -89,16 +89,16 @@ public sealed class ObservabilityDetector : IDetector
             }
         }
 
-        AddDisabledDiagnostics(context, result);
-        AddSlowLogLoss(context, result);
-        AddStatementStatsOverflow(context, result);
+        await AddDisabledDiagnosticsAsync(context, result, ct).ConfigureAwait(false);
+        await AddSlowLogLossAsync(context, result, ct).ConfigureAwait(false);
+        await AddStatementStatsOverflowAsync(context, result, ct).ConfigureAwait(false);
 
-        return Task.FromResult(result);
+        return result;
     }
 
-    private void AddDisabledDiagnostics(DetectionContext context, DetectorResult result)
+    private async Task AddDisabledDiagnosticsAsync(DetectionContext context, DetectorResult result, CancellationToken ct)
     {
-        IReadOnlyList<StoredVariable> variables = context.History.Variables(context.Cluster.Name);
+        IReadOnlyList<StoredVariable> variables = await context.History.VariablesAsync(context.Cluster.Name, ct: ct).ConfigureAwait(false);
 
         foreach ((string setting, string unlocks) in DiagnosticSwitches)
         {
@@ -138,12 +138,12 @@ public sealed class ObservabilityDetector : IDetector
     /// invisible to every detector that reads statement statistics, which is exactly when a new
     /// deploy's missing index should be caught.
     /// </summary>
-    private void AddStatementStatsOverflow(DetectionContext context, DetectorResult result)
+    private async Task AddStatementStatsOverflowAsync(DetectionContext context, DetectorResult result, CancellationToken ct)
     {
         long from = context.MinutesAgo(context.Thresholds.RecentWindowMinutes * 4);
-        IReadOnlyList<StoredVariable> variables = context.History.Variables(context.Cluster.Name, "statement_stats_max_shapes");
+        IReadOnlyList<StoredVariable> variables = await context.History.VariablesAsync(context.Cluster.Name, "statement_stats_max_shapes", ct).ConfigureAwait(false);
 
-        foreach (MetricWindow dropped in context.History.MetricWindows(context.Cluster.Name, "statement_stats.dropped", from, context.NowMs + 1)
+        foreach (MetricWindow dropped in (await context.History.MetricWindowsAsync(context.Cluster.Name, "statement_stats.dropped", from, context.NowMs + 1, ct).ConfigureAwait(false))
                      .Where(m => m.Metric == "statement_stats.dropped" && m.DeltaCount > 0))
         {
             string? capacity = variables.FirstOrDefault(v => v.Node == dropped.Node)?.Value;
@@ -173,11 +173,11 @@ public sealed class ObservabilityDetector : IDetector
         }
     }
 
-    private void AddSlowLogLoss(DetectionContext context, DetectorResult result)
+    private async Task AddSlowLogLossAsync(DetectionContext context, DetectorResult result, CancellationToken ct)
     {
         long from = context.MinutesAgo(context.Thresholds.RecentWindowMinutes * 4);
-        IReadOnlyDictionary<string, long> lost = context.History.SlowLogLost(context.Cluster.Name, from, context.NowMs + 1);
-        IReadOnlyList<StoredVariable> variables = context.History.Variables(context.Cluster.Name, "slow_query_log%");
+        IReadOnlyDictionary<string, long> lost = await context.History.SlowLogLostAsync(context.Cluster.Name, from, context.NowMs + 1, ct).ConfigureAwait(false);
+        IReadOnlyList<StoredVariable> variables = await context.History.VariablesAsync(context.Cluster.Name, "slow_query_log%", ct).ConfigureAwait(false);
 
         foreach ((string node, long count) in lost.Where(kv => kv.Value > 0))
         {

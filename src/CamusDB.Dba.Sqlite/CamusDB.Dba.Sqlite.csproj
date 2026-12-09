@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <!-- A host reads the rules of each store method in its editor. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>CamusDB.Dba.Sqlite</PackageId>
+    <Description>The SQLite store of the CamusDB DBA agent: history, snapshots and findings in one local file.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CamusDB.Dba.Core\CamusDB.Dba.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CamusDB.Dba.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -15,42 +15,51 @@ namespace CamusDB.Dba.Core.History;
 ///
 /// <para>Unlike <see cref="IHistoryReader"/>, this is not monitoring data that another system
 /// already keeps; it has a life cycle (open, acknowledged, resolved, suppressed) that the agent
-/// owns. It lives in SQLite today and is meant to move to a CamusDB database — preferably on a
-/// cluster other than the one being watched, so a sick cluster cannot lose the record of its own
-/// problems.</para>
+/// owns. Keep it outside the cluster being watched, so a sick cluster cannot lose the record of its
+/// own problems.</para>
 ///
-/// <para>An implementation must make <see cref="UpsertFinding"/> and <see cref="MarkCleanRuns"/>
-/// safe against two detection runs at once: each finding opens once, and a clean run is counted
-/// once.</para>
+/// <para><b>Two detection runs can happen at once</b>: the collector in one process, and
+/// <c>collect_now</c> in another. An implementation must make <see cref="UpsertFindingAsync"/> and
+/// <see cref="MarkCleanRunsAsync"/> atomic. Exactly one of two runs opens a new finding, and the other
+/// one updates it. Each clean run adds one to the count, and exactly one run resolves the finding.
+/// The package <c>CamusDB.Dba.Testing</c> has scenarios for both.</para>
 /// </summary>
 public interface IFindingStore
 {
     /// <summary>
-    /// Records that a detector saw <paramref name="finding"/> now. A resolved finding reopens; a
-    /// suppressed one keeps its status and only refreshes its evidence.
+    /// Records that a detector saw <paramref name="finding"/> now, and restarts its count of clean
+    /// runs. A resolved finding reopens. An acknowledged one keeps its status. A suppressed one keeps
+    /// its status too, refreshes its evidence, and the outcome is <see cref="UpsertOutcome.Ignored"/>.
     /// </summary>
-    UpsertOutcome UpsertFinding(Finding finding, long nowMs);
+    Task<UpsertOutcome> UpsertFindingAsync(Finding finding, long nowMs, CancellationToken ct = default);
 
     /// <summary>
-    /// Counts one clean run for every open finding of <paramref name="detector"/> that the run did
-    /// not report, and resolves those clean for <paramref name="resolveAfter"/> runs in a row.
+    /// Counts one clean run for every open or acknowledged finding of <paramref name="detector"/> that
+    /// the run did not report, and resolves those clean for <paramref name="resolveAfter"/> runs in a row.
     /// Returns how many it resolved. Never call it for a detector that skipped.
     /// </summary>
-    int MarkCleanRuns(string cluster, string detector, IReadOnlySet<string> reportedIds, int resolveAfter, long nowMs);
+    Task<int> MarkCleanRunsAsync(string cluster, string detector, IReadOnlySet<string> reportedIds, int resolveAfter, long nowMs, CancellationToken ct = default);
 
-    StoredFinding? GetFinding(string id);
+    /// <summary>One finding, or null when the id is not known.</summary>
+    Task<StoredFinding?> GetFindingAsync(string id, CancellationToken ct = default);
 
     /// <summary>Findings, most severe and most recent first.</summary>
-    IReadOnlyList<StoredFinding> ListFindings(string? cluster, FindingStatus? status, Severity? minSeverity, int limit = 100);
+    Task<IReadOnlyList<StoredFinding>> ListFindingsAsync(string? cluster, FindingStatus? status, Severity? minSeverity, int limit = 100, CancellationToken ct = default);
 
-    /// <summary>Sets a finding's status and an operator note. False when the finding does not exist.</summary>
-    bool SetFindingStatus(string id, FindingStatus status, string? note);
+    /// <summary>
+    /// Sets a finding's status and an operator note. A null note keeps the old one. False when the
+    /// finding does not exist.
+    /// </summary>
+    Task<bool> SetFindingStatusAsync(string id, FindingStatus status, string? note, CancellationToken ct = default);
 
     /// <summary>Records that an agent run started for these findings, for the cooldown.</summary>
-    void MarkAgentRun(IEnumerable<string> findingIds, long nowMs);
+    Task MarkAgentRunAsync(IEnumerable<string> findingIds, long nowMs, CancellationToken ct = default);
 
-    /// <summary>Stores a recommendation and returns its id. Throws when the finding does not exist.</summary>
-    long AddRecommendation(
+    /// <summary>
+    /// Stores a recommendation with the status <c>proposed</c> and returns its id.
+    /// </summary>
+    /// <exception cref="ArgumentException">The finding does not exist.</exception>
+    Task<long> AddRecommendationAsync(
         string findingId,
         string author,
         string summary,
@@ -60,14 +69,18 @@ public interface IFindingStore
         string risk,
         string verification,
         string confidence,
-        long nowMs);
+        long nowMs,
+        CancellationToken ct = default);
 
     /// <summary>Recommendations, newest first.</summary>
-    IReadOnlyList<Recommendation> ListRecommendations(string? findingId, string? cluster = null, int limit = 100);
+    Task<IReadOnlyList<Recommendation>> ListRecommendationsAsync(string? findingId, string? cluster = null, int limit = 100, CancellationToken ct = default);
 
-    bool SetRecommendationStatus(long id, string status);
+    /// <summary>Sets the status of a recommendation. False when it does not exist.</summary>
+    Task<bool> SetRecommendationStatusAsync(long id, string status, CancellationToken ct = default);
 
-    long StartAgentRun(string cluster, string command, IEnumerable<string> findingIds, long nowMs);
+    /// <summary>Records the start of a run of the <see cref="Agent.AgentLauncher"/>, and returns its id.</summary>
+    Task<long> StartAgentRunAsync(string cluster, string command, IEnumerable<string> findingIds, long nowMs, CancellationToken ct = default);
 
-    void FinishAgentRun(long id, int exitCode, string output, long nowMs);
+    /// <summary>Records the end of a run, with its exit code and the end of its output.</summary>
+    Task FinishAgentRunAsync(long id, int exitCode, string output, long nowMs, CancellationToken ct = default);
 }

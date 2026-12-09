@@ -1,0 +1,28 @@
+### defaults
+[
+  {
+    "id": 1,
+    "finding_id": "observability-2fff52a257",
+    "created_ms": 1791676800000,
+    "author": "claude-code",
+    "summary": "Add an index",
+    "diagnosis": "Full scan",
+    "actions": [
+      {
+        "description": "Create it",
+        "sql": "CREATE INDEX ix ON orders (region)",
+        "rollback": "DROP INDEX ix ON orders"
+      },
+      {
+        "description": "Tell the owner"
+      }
+    ],
+    "evidence": "top_statements, 60 min: 60 calls",
+    "risk": "backfill load",
+    "verification": "top_statements: mean_ms \u003C 20",
+    "confidence": "high",
+    "status": "proposed"
+  }
+]
+### other cluster
+[]

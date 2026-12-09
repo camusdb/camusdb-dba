@@ -58,7 +58,13 @@ public sealed class BranchExperiment
 {
     private readonly DbaConfig config;
 
-    public BranchExperiment(DbaConfig config) => this.config = config;
+    private readonly TimeProvider time;
+
+    public BranchExperiment(DbaConfig config, TimeProvider? time = null)
+    {
+        this.config = config;
+        this.time = time ?? TimeProvider.System;
+    }
 
     public async Task<ExperimentResult> RunAsync(
         INodeClient node,
@@ -77,6 +83,9 @@ public sealed class BranchExperiment
 
         string select = StatementGuard.RequireQuery(sql);
 
+        if (!config.Diagnostics.AllowSelect)
+            StatementGuard.RequireNoNestedQuery(select);
+
         if (indexStatements.Count == 0)
             throw new StatementRefusedException("Give at least one CREATE INDEX statement to test.");
 
@@ -93,7 +102,7 @@ public sealed class BranchExperiment
         }
 
         string branch = config.Experiments.BranchPrefix
-            + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)
+            + time.GetUtcNow().ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)
             + "_" + Guid.NewGuid().ToString("N")[..6];
 
         List<string> caveats =
@@ -133,14 +142,14 @@ public sealed class BranchExperiment
         }
         finally
         {
-            long dropStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            long dropStarted = time.GetTimestamp();
 
             try
             {
                 await node.DropDatabaseAsync(branch, CancellationToken.None).ConfigureAwait(false);
                 dropped = true;
 
-                double dropSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(dropStarted).TotalSeconds;
+                double dropSeconds = time.GetElapsedTime(dropStarted).TotalSeconds;
                 if (dropSeconds >= 5)
                     caveats.Add($"Dropping the branch took {dropSeconds:N0} s: DROP DATABASE purges every key the branch wrote before it returns, so each experiment on this table costs that much extra node time.");
             }

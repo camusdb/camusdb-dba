@@ -35,18 +35,28 @@ public sealed class AgentLauncher
 
     private readonly IFindingStore store;
 
-    public AgentLauncher(DbaConfig config, IFindingStore store)
+    private readonly TimeProvider time;
+
+    /// <summary>
+    /// Keeps the arguments and does nothing else. A host that never starts a run reads no prompt file
+    /// and needs no working directory.
+    /// </summary>
+    public AgentLauncher(DbaConfig config, IFindingStore store, TimeProvider? time = null)
     {
         this.config = config;
         this.store = store;
+        this.time = time ?? TimeProvider.System;
     }
 
+    private long NowMs => time.GetUtcNow().ToUnixTimeMilliseconds();
+
     /// <summary>The findings of <paramref name="cluster"/> that a run should diagnose now.</summary>
-    public List<StoredFinding> Eligible(string cluster, long nowMs)
+    public async Task<List<StoredFinding>> EligibleAsync(string cluster, CancellationToken ct)
     {
+        long nowMs = NowMs;
         long cooldown = config.Agent.CooldownMinutes * 60_000L;
 
-        return [.. store.ListFindings(cluster, FindingStatus.Open, config.Agent.MinSeverity, 50)
+        return [.. (await store.ListFindingsAsync(cluster, FindingStatus.Open, config.Agent.MinSeverity, 50, ct).ConfigureAwait(false))
             .Where(f => f.LastAgentRunMs is null || nowMs - f.LastAgentRunMs >= cooldown)];
     }
 
@@ -88,7 +98,7 @@ public sealed class AgentLauncher
         if (findings.Count == 0)
             return 0;
 
-        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long now = NowMs;
         string prompt = BuildPrompt(cluster, findings);
         string workdir = WorkingDirectory();
         string promptFile = Path.Combine(Path.GetTempPath(), $"camusdb-dba-prompt-{Guid.NewGuid():N}.md");
@@ -112,8 +122,8 @@ public sealed class AgentLauncher
         start.Environment["CAMUS_DBA_CLUSTER"] = cluster;
 
         string commandLine = $"{config.Agent.Command} {string.Join(' ', config.Agent.Args)}";
-        long runId = store.StartAgentRun(cluster, commandLine, findings.Select(f => f.Id), now);
-        store.MarkAgentRun(findings.Select(f => f.Id), now);
+        long runId = await store.StartAgentRunAsync(cluster, commandLine, findings.Select(f => f.Id), now, ct).ConfigureAwait(false);
+        await store.MarkAgentRunAsync(findings.Select(f => f.Id), now, ct).ConfigureAwait(false);
 
         StringBuilder output = new();
 
@@ -143,12 +153,13 @@ public sealed class AgentLauncher
                 exitCode = -1;
             }
 
-            store.FinishAgentRun(runId, exitCode, output.ToString(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            // Not with ct: a cancelled run also needs its end recorded.
+            await store.FinishAgentRunAsync(runId, exitCode, output.ToString(), NowMs, CancellationToken.None).ConfigureAwait(false);
             return exitCode;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            store.FinishAgentRun(runId, -2, output + ex.Message, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            await store.FinishAgentRunAsync(runId, -2, output + ex.Message, NowMs, CancellationToken.None).ConfigureAwait(false);
             return -2;
         }
         finally

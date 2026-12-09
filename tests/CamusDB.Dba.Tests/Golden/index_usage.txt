@@ -1,0 +1,132 @@
+### defaults
+{
+  "window_from": "2026-10-04T00:00:00Z",
+  "window_to": "2026-10-11T00:00:00Z",
+  "indexes": [
+    {
+      "table": "orders",
+      "index": "~pk",
+      "unique": true,
+      "reads": 20230,
+      "constraint_reads": 0,
+      "entries_read": 202300,
+      "writes": 60690,
+      "observed_since": "2026-10-01T00:00:00Z",
+      "watched_for_whole_window": true,
+      "nodes_reporting": 2,
+      "counter_resets": 1
+    },
+    {
+      "table": "orders",
+      "index": "ix_fk",
+      "unique": false,
+      "reads": 0,
+      "constraint_reads": 20230,
+      "entries_read": 0,
+      "writes": 60690,
+      "observed_since": "2026-10-01T00:00:00Z",
+      "watched_for_whole_window": true,
+      "nodes_reporting": 2,
+      "counter_resets": 1
+    },
+    {
+      "table": "orders",
+      "index": "ix_unused",
+      "unique": false,
+      "reads": 0,
+      "constraint_reads": 0,
+      "entries_read": 0,
+      "writes": 60690,
+      "observed_since": "2026-10-01T00:00:00Z",
+      "watched_for_whole_window": true,
+      "nodes_reporting": 2,
+      "counter_resets": 1
+    },
+    {
+      "table": "orders",
+      "index": "ix_used",
+      "unique": false,
+      "reads": 10090,
+      "constraint_reads": 0,
+      "entries_read": 100900,
+      "writes": 60690,
+      "observed_since": "2026-10-01T00:00:00Z",
+      "watched_for_whole_window": true,
+      "nodes_reporting": 2,
+      "counter_resets": 1
+    },
+    {
+      "table": "users",
+      "index": "ux_email",
+      "unique": true,
+      "reads": 20230,
+      "constraint_reads": 0,
+      "entries_read": 20230,
+      "writes": 4,
+      "observed_since": "2026-10-01T00:00:00Z",
+      "watched_for_whole_window": true,
+      "last_read_at": "2026-10-11T00:00:00Z",
+      "nodes_reporting": 2,
+      "counter_resets": 1
+    }
+  ]
+}
+### table=ORDERS days=30
+{
+  "window_from": "2026-09-11T00:00:00Z",
+  "window_to": "2026-10-11T00:00:00Z",
+  "indexes": [
+    {
+      "table": "orders",
+      "index": "~pk",
+      "unique": true,
+      "reads": 28750,
+      "constraint_reads": 0,
+      "entries_read": 287500,
+      "writes": 86250,
+      "observed_since": "2026-10-01T00:00:00Z",
+      "watched_for_whole_window": false,
+      "nodes_reporting": 2,
+      "counter_resets": 1
+    },
+    {
+      "table": "orders",
+      "index": "ix_fk",
+      "unique": false,
+      "reads": 0,
+      "constraint_reads": 28750,
+      "entries_read": 0,
+      "writes": 86250,
+      "observed_since": "2026-10-01T00:00:00Z",
+      "watched_for_whole_window": false,
+      "nodes_reporting": 2,
+      "counter_resets": 1
+    },
+    {
+      "table": "orders",
+      "index": "ix_unused",
+      "unique": false,
+      "reads": 0,
+      "constraint_reads": 0,
+      "entries_read": 0,
+      "writes": 86250,
+      "observed_since": "2026-10-01T00:00:00Z",
+      "watched_for_whole_window": false,
+      "nodes_reporting": 2,
+      "counter_resets": 1
+    },
+    {
+      "table": "orders",
+      "index": "ix_used",
+      "unique": false,
+      "reads": 14350,
+      "constraint_reads": 0,
+      "entries_read": 143500,
+      "writes": 86250,
+      "observed_since": "2026-10-01T00:00:00Z",
+      "watched_for_whole_window": false,
+      "nodes_reporting": 2,
+      "counter_resets": 1
+    }
+  ]
+}

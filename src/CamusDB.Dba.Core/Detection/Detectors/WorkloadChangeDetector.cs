@@ -32,24 +32,24 @@ public sealed class WorkloadChangeDetector : IDetector
 
     public string Name => "workload_change";
 
-    public Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
+    public async Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
     {
         if (!context.AllReachableHave(Capabilities.StatementStats))
-            return Task.FromResult(DetectorResult.Skipped("SHOW STATEMENT STATS is not available on every reachable node"));
+            return DetectorResult.Skipped("SHOW STATEMENT STATS is not available on every reachable node");
 
         Config.Thresholds t = context.Thresholds;
         long recentFrom = context.MinutesAgo(RecentMinutes);
         long baselineFrom = recentFrom - (long)(t.BaselineHours * 3_600_000);
 
-        long? first = context.History.HistoryStartMs(context.Cluster.Name);
+        long? first = await context.History.HistoryStartMsAsync(context.Cluster.Name, ct).ConfigureAwait(false);
         if (first is null || first > recentFrom - (long)(t.BaselineHours * 3_600_000 / 2))
-            return Task.FromResult(DetectorResult.Skipped("less than half a baseline of history"));
+            return DetectorResult.Skipped("less than half a baseline of history");
 
         double baselineMinutes = (recentFrom - Math.Max(baselineFrom, first.Value)) / 60_000.0;
         double recentMinutes = RecentMinutes;
 
-        IReadOnlyList<StatementWindow> recent = context.History.StatementWindows(context.Cluster.Name, recentFrom, context.NowMs + 1);
-        IReadOnlyList<StatementWindow> baseline = context.History.StatementWindows(context.Cluster.Name, baselineFrom, recentFrom);
+        IReadOnlyList<StatementWindow> recent = await context.History.StatementWindowsAsync(context.Cluster.Name, recentFrom, context.NowMs + 1, ct: ct).ConfigureAwait(false);
+        IReadOnlyList<StatementWindow> baseline = await context.History.StatementWindowsAsync(context.Cluster.Name, baselineFrom, recentFrom, ct: ct).ConfigureAwait(false);
 
         DetectorResult result = new();
 
@@ -86,7 +86,7 @@ public sealed class WorkloadChangeDetector : IDetector
                 result.Findings.Add(MixFinding(context, database, recentWriteShare, baselineWriteShare, recentFrom));
         }
 
-        return Task.FromResult(result);
+        return result;
     }
 
     private Finding RateFinding(DetectionContext context, string database, double recentRate, double baselineRate, double ratio,

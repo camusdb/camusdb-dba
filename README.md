@@ -35,10 +35,10 @@ CamusDB nodes ──SHOW … every minute──▶ collector ──▶ SQLite hi
   `SHOW SLOW QUERIES`, `SHOW STATEMENT STATS`, `SHOW INDEX USAGE`, `SHOW QUERIES`, `SHOW TRANSACTIONS`,
   `SHOW PARTITIONS`, node stats, and every N cycles `SHOW STATISTICS FOR` each table. It sends only
   `SHOW` statements.
-- **History.** CamusDB keeps these views in memory, and a restart resets them. Today a SQLite
+- **History.** CamusDB keeps these views in memory, and a restart resets them. A SQLite
   store saves the change of every counter since the previous snapshot, so a window is a sum and a
-  restart does not corrupt it. The detectors read only through `IHistoryReader`, so the history
-  can move to Prometheus and to CamusDB's own persisted history without a change to them.
+  restart does not corrupt it. The detectors read only through `IHistoryReader`, so a host
+  application can keep the history in its own database without a change to them.
 - **Detectors.** Deterministic rules with thresholds that you can configure. A finding has a
   stable id, evidence with windows, and suggested next steps. It resolves after three clean runs.
 - **Agent.** Claude Code or Codex reads `AGENTS.md`, investigates through the MCP tools, and calls
@@ -102,6 +102,14 @@ codex mcp add camusdb-dba -- "$PWD/scripts/mcp.sh"
 Codex reads `AGENTS.md`. For headless runs, set `"command": "codex"` and `"args": ["exec", "{prompt}"]`
 in the agent configuration.
 
+## Using it inside an application
+
+The collector, the detectors and the tool logic are also packages: `CamusDB.Dba.Core`, `CamusDB.Dba.Sqlite`
+and `CamusDB.Dba.Testing`. A host application can run them in its own process, with its own stores and its own
+agent runtime. It needs no configuration file and no MCP server. See
+[Run inside a host](https://github.com/camusdb/camusdb-dba/blob/main/docs/run-inside-a-host.md) and the example in
+`examples/EmbeddedHost`.
+
 ## MCP tools
 
 | Tool | Kind | Purpose |
@@ -113,7 +121,7 @@ in the agent configuration.
 | `index_usage` | history | Index reads and writes over a window, with observation coverage |
 | `settings`, `engine_metrics` | history | Settings with drift, and engine counters over a window |
 | `explain_query` | live, read-only | Plain `EXPLAIN` and candidate indexes. Refuses a `@placeholder`, because its plan misleads |
-| `run_diagnostic_query` | live, read-only | One `SELECT`/`SHOW`/`DESCRIBE`/`EXPLAIN`, through the statement guard |
+| `run_diagnostic_query` | live, read-only | One `SELECT`/`SHOW`/`DESCRIBE`/`EXPLAIN`, through the statement guard. No `SELECT` when `diagnostics.allow_select` is `false` |
 | `whatif_index` | branch, opt-in | Measured before and after for a candidate index |
 | `collect_now` | live, read-only | A fresh snapshot and detection pass |
 | `record_recommendation`, `list_recommendations`, `update_finding_status` | agent store | The agent's output |
@@ -124,6 +132,10 @@ in the agent configuration.
   than one statement, `nextval`/`setval`, `FOR UPDATE`/`FOR SHARE`, and `EXPLAIN (ANALYZE)`. The guard
   reads literals and comments with the rules of the CamusDB lexer, so a write cannot hide in
   `E'…'`, `"…"` or `$$…$$`.
+- A tool result goes to the model provider. Set `diagnostics.allow_select` to `false` when application rows must not
+  go there. The live tools then accept only `SHOW`, `DESCRIBE` and plain `EXPLAIN`. They also refuse an `EXPLAIN` with
+  a nested query, because the plan shows the value of that query. Some column values still pass, for example
+  the lowest and the highest value in `SHOW STATISTICS`.
 - The agent never runs `KILL TRANSACTION` or `CANCEL QUERY`. It recommends them to the operator.
 - `whatif_index` is off until `experiments.allow_branch_experiments` is true. It accepts only a
   query and `CREATE INDEX` / `ALTER TABLE … ADD INDEX`, refuses tables above
@@ -139,3 +151,7 @@ dotnet test tests/CamusDB.Dba.Tests
 
 The live test runs one real cycle against `CAMUS_DBA_TEST_ENDPOINT` (default
 `http://localhost:5095`). It skips when no node answers.
+
+## License
+
+MIT. See [LICENSE.txt](https://github.com/camusdb/camusdb-dba/blob/main/LICENSE.txt).

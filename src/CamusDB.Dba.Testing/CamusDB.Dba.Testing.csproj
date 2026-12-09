@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <!-- A host reads the rules of each store method in its editor. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>CamusDB.Dba.Testing</PackageId>
+    <Description>The contract that a store of the CamusDB DBA agent must keep, as scenarios that run in any test framework, and in-memory stores for the tests of a host.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CamusDB.Dba.Core\CamusDB.Dba.Core.csproj" />
+  </ItemGroup>
+
+</Project>
