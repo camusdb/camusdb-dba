@@ -1,0 +1,11 @@
+# Add this server to ~/.codex/config.toml so Codex can use the camusdb-dba tools.
+# Replace the path with the absolute path of this repository.
+#
+# Equivalent command:
+#   codex mcp add camusdb-dba -- /ABSOLUTE/PATH/camusdb-dba/scripts/mcp.sh
+
+[mcp_servers.camusdb-dba]
+command = "/ABSOLUTE/PATH/camusdb-dba/scripts/mcp.sh"
+args = []
+startup_timeout_sec = 120   # the first start publishes the binary
+tool_timeout_sec = 600      # whatif_index builds an index on a branch

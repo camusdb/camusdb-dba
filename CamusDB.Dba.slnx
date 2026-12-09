@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CamusDB.Dba.Core/CamusDB.Dba.Core.csproj" />
+    <Project Path="src/CamusDB.Dba/CamusDB.Dba.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CamusDB.Dba.Tests/CamusDB.Dba.Tests.csproj" />
+  </Folder>
+</Solution>

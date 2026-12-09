@@ -1,0 +1,212 @@
+/**
+ * This file is part of CamusDB
+ *
+ * For the full copyright and license information, please view the LICENSE.txt
+ * file that was distributed with this source code.
+ */
+
+using CamusDB.Dba.Core.Collection;
+using CamusDB.Dba.Core.History;
+
+namespace CamusDB.Dba.Core.Detection.Detectors;
+
+/// <summary>
+/// Reports what keeps the agent from seeing the cluster: a node it cannot reach, a view a node
+/// rejects, a diagnostic that is switched off, and a slow query log that overwrites entries
+/// faster than the collector reads them.
+///
+/// <para>These come first because every other detector is only as good as its input. A silent
+/// gap is worse than a reported one: with <c>statement_stats_enabled</c> off, "no missing index
+/// found" means "not checked", and the operator must know that.</para>
+/// </summary>
+public sealed class ObservabilityDetector : IDetector
+{
+    public string Name => "observability";
+
+    /// <summary>The settings that switch on the views the detectors depend on, and what each one unlocks.</summary>
+    private static readonly (string Setting, string Unlocks)[] DiagnosticSwitches =
+    [
+        ("slow_query_log_enabled", "the slow query log: full scans, spills and failed statements over the threshold"),
+        ("statement_stats_enabled", "statement statistics: missing-index, latency-regression, contention and workload-change detection"),
+        ("index_usage_enabled", "index usage counters: unused-index detection"),
+        ("engine_metrics_enabled", "engine metrics: contention and Raft health detection"),
+    ];
+
+    public Task<DetectorResult> RunAsync(DetectionContext context, CancellationToken ct)
+    {
+        DetectorResult result = new();
+        string cluster = context.Cluster.Name;
+
+        foreach (NodeStatus node in context.Nodes)
+        {
+            if (!node.Reachable)
+            {
+                result.Findings.Add(new Finding
+                {
+                    Cluster = cluster,
+                    Detector = Name,
+                    Category = "observability",
+                    Subject = $"unreachable:{node.Node}",
+                    Severity = Severity.Critical,
+                    Title = $"Node {node.Node} does not answer",
+                    Summary = $"The collector could not run SHOW DATABASES on {node.Node} at {DetectionContext.Iso(node.TakenAtMs)}. Nothing on this node is monitored until it answers.",
+                    Evidence = DetectionContext.Evidence(new { node = node.Node, error = node.Error, at = DetectionContext.Iso(node.TakenAtMs) }),
+                    NextSteps =
+                    [
+                        "Check the process and the HTTP port of the node (GET /health).",
+                        "Check /v1/cluster/health on another node to see whether the cluster still counts this node as a member.",
+                    ],
+                });
+                continue;
+            }
+
+            foreach ((string view, string error) in node.ViewErrors)
+            {
+                bool notSupported = error.Contains("Syntax error", StringComparison.OrdinalIgnoreCase)
+                    || error.Contains("Expected:", StringComparison.Ordinal);
+                bool denied = error.Contains("CADB0517", StringComparison.Ordinal);
+
+                result.Findings.Add(new Finding
+                {
+                    Cluster = cluster,
+                    Detector = Name,
+                    Category = "observability",
+                    Subject = $"view:{view}:{node.Node}",
+                    Severity = Severity.Info,
+                    Title = $"{view} is not available on {node.Node}",
+                    Summary = notSupported
+                        ? $"The server on {node.Node} does not have {view}. The detectors that depend on it are skipped for this node."
+                        : denied
+                            ? $"The agent's account may not run {view} on {node.Node}. It needs the superuser attribute."
+                            : $"{view} failed on {node.Node}: {error}",
+                    Evidence = DetectionContext.Evidence(new { node = node.Node, view, error }),
+                    NextSteps = notSupported
+                        ? ["Upgrade the node to a CamusDB version that has the view."]
+                        : denied
+                            ? ["Run the agent with a superuser account, or GRANT MONITOR for node stats only."]
+                            : ["Run the statement by hand on the node and read the error."],
+                });
+            }
+        }
+
+        AddDisabledDiagnostics(context, result);
+        AddSlowLogLoss(context, result);
+        AddStatementStatsOverflow(context, result);
+
+        return Task.FromResult(result);
+    }
+
+    private void AddDisabledDiagnostics(DetectionContext context, DetectorResult result)
+    {
+        IReadOnlyList<StoredVariable> variables = context.History.Variables(context.Cluster.Name);
+
+        foreach ((string setting, string unlocks) in DiagnosticSwitches)
+        {
+            List<string> offOn = [.. variables
+                .Where(v => v.Name == setting && string.Equals(v.Value, "false", StringComparison.OrdinalIgnoreCase))
+                .Select(v => v.Node)];
+
+            if (offOn.Count == 0)
+                continue;
+
+            StoredVariable sample = variables.First(v => v.Name == setting);
+
+            result.Findings.Add(new Finding
+            {
+                Cluster = context.Cluster.Name,
+                Detector = Name,
+                Category = "observability",
+                Subject = $"disabled:{setting}",
+                Severity = Severity.Info,
+                Title = $"{setting} is off on {offOn.Count} node(s)",
+                Summary = $"Without {setting}, the agent cannot see {unlocks}.",
+                Evidence = DetectionContext.Evidence(new { setting, nodes = offOn, mutability = sample.Mutability, scope = sample.Scope }),
+                NextSteps =
+                [
+                    sample.Mutability == "restart"
+                        ? $"Set {setting}: true in config.yml and restart the node (the setting is restart-class)."
+                        : $"SET CLUSTER SETTING {setting} = true; (runtime-mutable, no restart).",
+                ],
+            });
+        }
+    }
+
+    /// <summary>
+    /// Reports a full statement-statistics table. The engine stops admitting new shapes when the
+    /// table holds <c>statement_stats_max_shapes</c>, and counts each refused shape in the counter
+    /// <c>statement_stats.dropped</c> (source <c>camusdb</c>). A new statement that arrives then is
+    /// invisible to every detector that reads statement statistics, which is exactly when a new
+    /// deploy's missing index should be caught.
+    /// </summary>
+    private void AddStatementStatsOverflow(DetectionContext context, DetectorResult result)
+    {
+        long from = context.MinutesAgo(context.Thresholds.RecentWindowMinutes * 4);
+        IReadOnlyList<StoredVariable> variables = context.History.Variables(context.Cluster.Name, "statement_stats_max_shapes");
+
+        foreach (MetricWindow dropped in context.History.MetricWindows(context.Cluster.Name, "statement_stats.dropped", from, context.NowMs + 1)
+                     .Where(m => m.Metric == "statement_stats.dropped" && m.DeltaCount > 0))
+        {
+            string? capacity = variables.FirstOrDefault(v => v.Node == dropped.Node)?.Value;
+
+            result.Findings.Add(new Finding
+            {
+                Cluster = context.Cluster.Name,
+                Detector = Name,
+                Category = "observability",
+                Subject = $"statement_stats_full:{dropped.Node}",
+                Severity = Severity.Warning,
+                Title = $"Statement statistics on {dropped.Node} refused {dropped.DeltaCount:N0} new statement shapes",
+                Summary = $"The table holds {capacity ?? "?"} shapes and is full. Statements with a new shape are not counted, so the missing-index, latency and workload detectors cannot see them on this node.",
+                Evidence = DetectionContext.Evidence(new
+                {
+                    node = dropped.Node,
+                    window_from = DetectionContext.Iso(from),
+                    shapes_refused = dropped.DeltaCount,
+                    statement_stats_max_shapes = capacity,
+                }),
+                NextSteps =
+                [
+                    "Raise statement_stats_max_shapes (restart-class) in config.yml and restart the node.",
+                    "Check whether the application builds SQL text with inlined values that vary in structure (for example IN lists of many sizes), which creates a new shape per variant.",
+                ],
+            });
+        }
+    }
+
+    private void AddSlowLogLoss(DetectionContext context, DetectorResult result)
+    {
+        long from = context.MinutesAgo(context.Thresholds.RecentWindowMinutes * 4);
+        IReadOnlyDictionary<string, long> lost = context.History.SlowLogLost(context.Cluster.Name, from, context.NowMs + 1);
+        IReadOnlyList<StoredVariable> variables = context.History.Variables(context.Cluster.Name, "slow_query_log%");
+
+        foreach ((string node, long count) in lost.Where(kv => kv.Value > 0))
+        {
+            string? threshold = variables.FirstOrDefault(v => v.Node == node && v.Name == "slow_query_log_threshold_ms")?.Value;
+            string? capacity = variables.FirstOrDefault(v => v.Node == node && v.Name == "slow_query_log_max_entries")?.Value;
+
+            result.Findings.Add(new Finding
+            {
+                Cluster = context.Cluster.Name,
+                Detector = Name,
+                Category = "observability",
+                Subject = $"slow_log_overflow:{node}",
+                Severity = Severity.Warning,
+                Title = $"The slow query log on {node} overwrote {count} entries before they were read",
+                Summary = $"The ring holds {capacity ?? "?"} entries and the threshold is {threshold ?? "?"} ms. Statements over the threshold arrive faster than one collection interval drains them, so the slow-query evidence for this node is a sample, not a full record.",
+                Evidence = DetectionContext.Evidence(new
+                {
+                    node,
+                    lost_entries = count,
+                    window_from = DetectionContext.Iso(from),
+                    slow_query_log_threshold_ms = threshold,
+                    slow_query_log_max_entries = capacity,
+                }),
+                NextSteps =
+                [
+                    "Raise slow_query_log_threshold_ms (runtime) so only genuinely slow statements qualify.",
+                    "Or raise slow_query_log_max_entries (restart-class), or shorten collect_interval_seconds.",
+                ],
+            });
+        }
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "camusdb-dba": {
+      "command": "scripts/mcp.sh",
+      "args": []
+    }
+  }
+}

@@ -1,0 +1,11 @@
+bin/
+obj/
+.local/
+TestResults/
+*.db
+*.db-wal
+*.db-shm
+camusdb-dba.json
+.DS_Store
+.idea/
+.vs/

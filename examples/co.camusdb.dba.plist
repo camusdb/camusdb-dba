@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Runs the collector continuously on macOS. Replace /ABSOLUTE/PATH, then:
+
+    cp examples/co.camusdb.dba.plist ~/Library/LaunchAgents/
+    launchctl load ~/Library/LaunchAgents/co.camusdb.dba.plist
+
+  Logs go to /tmp/camusdb-dba.collector.log. On Linux, run the same command from a systemd unit.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>co.camusdb.dba</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/ABSOLUTE/PATH/camusdb-dba/.local/bin/camusdb-dba</string>
+    <string>collect</string>
+    <string>--agent</string>
+    <string>--config</string>
+    <string>/ABSOLUTE/PATH/camusdb-dba/camusdb-dba.json</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/ABSOLUTE/PATH/camusdb-dba</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/camusdb-dba.collector.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/camusdb-dba.collector.log</string>
+</dict>
+</plist>
