@@ -3,7 +3,7 @@
   <PropertyGroup>
     <!-- One version for every package of this repository, as in camusdb-dotnet. The major and the
          minor number are those of the CamusDB server that the release is tested against. -->
-    <Version>0.20.0</Version>
+    <Version>0.20.1</Version>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
