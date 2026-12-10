@@ -27,6 +27,8 @@ public sealed class InMemoryFindingStore : IFindingStore
 
     private readonly List<AgentRun> agentRuns = [];
 
+    private readonly List<FindingEvent> events = [];
+
     /// <summary>The recorded runs, oldest first.</summary>
     public IReadOnlyList<AgentRun> AgentRuns
     {
@@ -124,15 +126,21 @@ public sealed class InMemoryFindingStore : IFindingStore
             .Take(limit)], ct);
 
     /// <inheritdoc/>
-    public Task<bool> SetFindingStatusAsync(string id, FindingStatus status, string? note, CancellationToken ct = default) =>
+    public Task<bool> SetFindingStatusAsync(string id, FindingStatus status, string? note, long nowMs, Actor actor, CancellationToken ct = default) =>
         Do(() =>
         {
             if (!findings.TryGetValue(id, out (StoredFinding Finding, int CleanRuns) known))
                 return false;
 
             findings[id] = (known.Finding with { Status = status, Note = note ?? known.Finding.Note }, known.CleanRuns);
+            events.Add(new FindingEvent(
+                id, nowMs, actor.ToString(), actor.AgentRunId, known.Finding.Status.ToString().ToLowerInvariant(), status.ToString().ToLowerInvariant(), note));
             return true;
         }, ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<FindingEvent>> FindingEventsAsync(string findingId, CancellationToken ct = default) =>
+        Do<IReadOnlyList<FindingEvent>>(() => [.. events.Where(e => e.FindingId == findingId).OrderBy(e => e.AtMs)], ct);
 
     /// <inheritdoc/>
     public Task MarkAgentRunAsync(IEnumerable<string> findingIds, long nowMs, CancellationToken ct = default) =>
@@ -157,6 +165,7 @@ public sealed class InMemoryFindingStore : IFindingStore
         string verification,
         string confidence,
         long nowMs,
+        Actor actor,
         CancellationToken ct = default) =>
         Do(() =>
         {
@@ -164,7 +173,8 @@ public sealed class InMemoryFindingStore : IFindingStore
                 throw new ArgumentException($"No finding with id '{findingId}'.");
 
             long id = recommendations.Count + 1;
-            recommendations.Add(new Recommendation(id, findingId, nowMs, author, summary, diagnosis, [.. actions], evidence, risk, verification, confidence, "proposed"));
+            recommendations.Add(new Recommendation(
+                id, findingId, nowMs, author, summary, diagnosis, [.. actions], evidence, risk, verification, confidence, "proposed", actor.ToString(), actor.AgentRunId));
             return id;
         }, ct);
 
@@ -195,6 +205,10 @@ public sealed class InMemoryFindingStore : IFindingStore
             agentRuns.Add(new AgentRun(agentRuns.Count + 1, cluster, command, [.. findingIds], nowMs));
             return agentRuns.Count;
         }, ct);
+
+    /// <inheritdoc/>
+    public Task<long?> LastAgentRunStartMsAsync(string cluster, CancellationToken ct = default) =>
+        Do(() => agentRuns.Where(r => r.Cluster == cluster).Select(r => (long?)r.StartedMs).Max(), ct);
 
     /// <inheritdoc/>
     public Task FinishAgentRunAsync(long id, int exitCode, string output, long nowMs, CancellationToken ct = default) =>

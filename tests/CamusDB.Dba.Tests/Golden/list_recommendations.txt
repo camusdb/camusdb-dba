@@ -21,7 +21,8 @@
     "risk": "backfill load",
     "verification": "top_statements: mean_ms \u003C 20",
     "confidence": "high",
-    "status": "proposed"
+    "status": "proposed",
+    "recorded_by": "interactive session"
   }
 ]
 ### other cluster

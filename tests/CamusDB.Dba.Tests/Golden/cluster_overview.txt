@@ -31,7 +31,7 @@
           "kind": "update",
           "phase": "executing",
           "elapsed_ms": 95000,
-          "sql": "UPDATE orders SET note = \u0027x\u0027"
+          "sql": "update orders set note = ?"
         }
       ],
       "open_transactions_over_1s": [
@@ -48,7 +48,7 @@
           "idle_ms": 45000,
           "modified_keys": 3,
           "holds_ddl_lock": false,
-          "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1",
+          "last_sql": "update orders set note = ? where id = ?",
           "blocks_others": true
         },
         {
@@ -64,10 +64,11 @@
           "idle_ms": 2000,
           "modified_keys": 0,
           "holds_ddl_lock": false,
-          "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1",
+          "last_sql": "update orders set note = ? where id = ?",
           "blocks_others": false
         }
       ],
+      "experiment_branches": [],
       "partitions": {
         "total": 2,
         "led_by_this_node": 1,
@@ -119,7 +120,7 @@
           "kind": "update",
           "phase": "executing",
           "elapsed_ms": 95000,
-          "sql": "UPDATE orders SET note = \u0027x\u0027"
+          "sql": "update orders set note = ?"
         }
       ],
       "open_transactions_over_1s": [
@@ -136,7 +137,7 @@
           "idle_ms": 45000,
           "modified_keys": 3,
           "holds_ddl_lock": false,
-          "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1",
+          "last_sql": "update orders set note = ? where id = ?",
           "blocks_others": true
         },
         {
@@ -152,10 +153,11 @@
           "idle_ms": 2000,
           "modified_keys": 0,
           "holds_ddl_lock": false,
-          "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1",
+          "last_sql": "update orders set note = ? where id = ?",
           "blocks_others": false
         }
       ],
+      "experiment_branches": [],
       "partitions": {
         "total": 2,
         "led_by_this_node": 1,
@@ -188,7 +190,8 @@
       "view_errors": {},
       "restarts_last_24h": 0,
       "running_over_1s": [],
-      "open_transactions_over_1s": []
+      "open_transactions_over_1s": [],
+      "experiment_branches": []
     }
   ],
   "open_findings": {
@@ -236,16 +239,18 @@ McpException: No cluster named 'nope'. Known: test.
   "nodes": [
     {
       "node": "n1",
-      "at": "2026-10-11T00:02:00Z",
+      "at": "2026-10-11T00:12:00Z",
       "reachable": true,
       "capabilities": "EngineStats, Variables, SlowQueries, StatementStats, IndexUsage, NodeStats, RunningQueries, Transactions, Partitions",
       "view_errors": {},
       "resources": {
-        "data_below_watermark": false
+        "data_below_watermark": false,
+        "version": "0.20.0"
       },
       "restarts_last_24h": 0,
       "running_over_1s": [],
       "open_transactions_over_1s": [],
+      "experiment_branches": [],
       "partitions": {
         "total": 0,
         "led_by_this_node": 0,
@@ -256,16 +261,18 @@ McpException: No cluster named 'nope'. Known: test.
     },
     {
       "node": "n2",
-      "at": "2026-10-11T00:02:00Z",
+      "at": "2026-10-11T00:12:00Z",
       "reachable": true,
       "capabilities": "EngineStats, Variables, SlowQueries, StatementStats, IndexUsage, NodeStats, RunningQueries, Transactions, Partitions",
       "view_errors": {},
       "resources": {
-        "data_below_watermark": false
+        "data_below_watermark": false,
+        "version": "0.20.0"
       },
       "restarts_last_24h": 0,
       "running_over_1s": [],
       "open_transactions_over_1s": [],
+      "experiment_branches": [],
       "partitions": {
         "total": 0,
         "led_by_this_node": 0,
@@ -276,19 +283,20 @@ McpException: No cluster named 'nope'. Known: test.
     },
     {
       "node": "n3",
-      "at": "2026-10-11T00:02:00Z",
+      "at": "2026-10-11T00:12:00Z",
       "reachable": false,
       "error": "connection refused",
       "capabilities": "None",
       "view_errors": {},
       "restarts_last_24h": 0,
       "running_over_1s": [],
-      "open_transactions_over_1s": []
+      "open_transactions_over_1s": [],
+      "experiment_branches": []
     }
   ],
   "open_findings": {
-    "critical": 5,
-    "warning": 25,
+    "critical": 4,
+    "warning": 26,
     "info": 6
   },
   "setting_changes_last_24h": [

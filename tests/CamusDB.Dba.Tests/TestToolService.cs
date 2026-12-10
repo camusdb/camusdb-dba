@@ -108,6 +108,9 @@ public class TestToolService
         return (new DbaToolService(config, InMemoryBackends.Create(), new FakeFactory(node)), node);
     }
 
+    // The version check of a node (node-stats) runs once per endpoint and process, so it depends on the order of the tests.
+    private static string[] Queries(FakeNode node) => [.. node.Calls.Where(c => c.StartsWith("query", StringComparison.Ordinal))];
+
     [Test]
     public async Task ASelectRunsByDefault()
     {
@@ -115,7 +118,8 @@ public class TestToolService
 
         await service.RunDiagnosticQueryAsync("SELECT COUNT(*) FROM orders", "shop");
 
-        Assert.That(node.Calls, Is.EqualTo(new[] { "query shop: SELECT COUNT(*) FROM orders" }));
+        // A SELECT runs in a read-only transaction, with a limit one row above max_rows.
+        Assert.That(Queries(node), Is.EqualTo(new[] { "query-ro shop: SELECT COUNT(*) FROM orders LIMIT 201" }));
     }
 
     [Test]
@@ -132,7 +136,7 @@ public class TestToolService
 
         await service.RunDiagnosticQueryAsync("SHOW TABLES", "shop");
         await service.ExplainQueryAsync("shop", "SELECT * FROM orders WHERE note = 'x'");
-        Assert.That(node.Calls, Is.EqualTo(new[] { "query shop: SHOW TABLES", "query shop: EXPLAIN SELECT * FROM orders WHERE note = 'x'" }));
+        Assert.That(Queries(node), Is.EqualTo(new[] { "query shop: SHOW TABLES", "query-ro shop: EXPLAIN SELECT * FROM orders WHERE note = 'x'" }));
     }
 
     [TestCase(true, "Run one read-only statement (SELECT, SHOW, DESCRIBE, EXPLAIN)")]

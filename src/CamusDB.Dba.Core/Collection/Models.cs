@@ -233,7 +233,8 @@ public sealed record NodeResources(
     long? WorkingSetBytes,
     long? HostAvailableBytes,
     long? HostTotalBytes,
-    long? UptimeSeconds)
+    long? UptimeSeconds,
+    string? Version = null)
 {
     public double? DataFreeFraction =>
         DataTotalBytes is > 0 && DataAvailableBytes is >= 0 ? (double)DataAvailableBytes / DataTotalBytes : null;
@@ -284,6 +285,12 @@ public sealed class NodeSnapshot
 
     /// <summary>Databases this node lists, after the include and exclude filters.</summary>
     public List<string> Databases { get; } = [];
+
+    /// <summary>
+    /// Databases with the experiment branch prefix that this node lists. The collector reads none of
+    /// them, but a branch that is still there after its experiment is a leftover to report.
+    /// </summary>
+    public List<string> ExperimentBranches { get; } = [];
 
     public bool Has(Capabilities capability) => (Capabilities & capability) == capability;
 }

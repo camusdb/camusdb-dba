@@ -1,6 +1,7 @@
 ### show
 {
   "node": "n1",
+  "statement": "SHOW INDEXES FROM orders",
   "columns": [
     "Table",
     "Index",
@@ -24,11 +25,13 @@
       "Include": "\u00E9 \u003Cb\u003E"
     }
   ],
-  "truncated": false
+  "truncated": false,
+  "rows_dropped_by_database_filter": 0
 }
 ### select
 {
   "node": "n2",
+  "statement": "SELECT 1 LIMIT 6",
   "columns": [
     "x",
     "ratio",
@@ -41,8 +44,11 @@
       "text": "it\u0027s \u0022quoted\u0022"
     }
   ],
-  "truncated": false
+  "truncated": false,
+  "rows_dropped_by_database_filter": 0
 }
+### select without a database
+McpException: Name a database. A statement that can evaluate an expression runs in a read-only transaction, and a transaction needs a database.
 ### write
 McpException: Only SELECT, WITH … SELECT, SHOW, DESCRIBE and EXPLAIN are accepted; the statement starts with 'DROP'.
 ### two statements

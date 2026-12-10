@@ -116,7 +116,7 @@ Mean 77.5 ms over the last 15 min against 10.0 ms over the 24 h before. The plan
   "database": "shop",
   "shape_id": "s-slow",
   "kind": "select",
-  "sample_sql": "SELECT * FROM users WHERE email = \u0027a@b.com\u0027",
+  "sample_sql": "select * from users where email = ?",
   "recent": {
     "from": "2026-10-10T23:45:00Z",
     "to": "2026-10-11T00:00:00Z",
@@ -189,7 +189,7 @@ The slow query log filled faster than its baseline. The top statement by time ac
       "spills": 6,
       "failed": 0,
       "error_codes": [],
-      "sample_sql": "SELECT * FROM orders WHERE region = \u0027r44\u0027"
+      "sample_sql": "select * from orders where region = ?"
     },
     {
       "database": "shop",
@@ -201,7 +201,7 @@ The slow query log filled faster than its baseline. The top statement by time ac
       "error_codes": [
         "CADB0502"
       ],
-      "sample_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 42"
+      "sample_sql": "update orders set note = ? where id = ?"
     }
   ]
 }
@@ -353,7 +353,7 @@ The oldest is open for 700 s. Together they wrote 3 keys, and no other transacti
       "idle_ms": 45000,
       "modified_keys": 3,
       "holds_ddl_lock": false,
-      "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1"
+      "last_sql": "update orders set note = ? where id = ?"
     }
   ]
 }
@@ -365,7 +365,7 @@ Suggested next steps (detector):
 
 1. Confirm that the transaction is still open: SHOW CLUSTER TRANSACTIONS.
 1. Find the client from user, client_address and last_sql. The usual cause is a code path that returns or throws without COMMIT or ROLLBACK, or a slow external call inside the transaction.
-1. Recommend KILL TRANSACTION '<transaction_id>' only as an action for the operator: it rolls back the client's work, and the client's next statement fails with CADB0565.
+1. Recommend KILL TRANSACTION '&lt;transaction_id&gt;' only as an action for the operator: it rolls back the client's work, and the client's next statement fails with CADB0565.
 1. Recommend the fix in the application. A lower transaction_idle_timeout_ms limits the damage, but it does not remove the cause.
 
 <a id="contention-ca0f7ce5d3"></a>
@@ -398,7 +398,7 @@ The oldest is open for 700 s. Together they wrote 3 keys, and no other transacti
       "idle_ms": 45000,
       "modified_keys": 3,
       "holds_ddl_lock": false,
-      "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1"
+      "last_sql": "update orders set note = ? where id = ?"
     }
   ]
 }
@@ -410,7 +410,7 @@ Suggested next steps (detector):
 
 1. Confirm that the transaction is still open: SHOW CLUSTER TRANSACTIONS.
 1. Find the client from user, client_address and last_sql. The usual cause is a code path that returns or throws without COMMIT or ROLLBACK, or a slow external call inside the transaction.
-1. Recommend KILL TRANSACTION '<transaction_id>' only as an action for the operator: it rolls back the client's work, and the client's next statement fails with CADB0565.
+1. Recommend KILL TRANSACTION '&lt;transaction_id&gt;' only as an action for the operator: it rolls back the client's work, and the client's next statement fails with CADB0565.
 1. Recommend the fix in the application. A lower transaction_idle_timeout_ms limits the damage, but it does not remove the cause.
 
 <a id="configuration-f2c61d153b"></a>
@@ -448,7 +448,7 @@ Suggested next steps (detector):
 Suggested next steps (detector):
 
 1. Read the 'source' of each value: a 'config' or 'env' source on one node means a local file or environment differs from the rest.
-1. Align with SET CLUSTER SETTING default_isolation_level = <value>; and remove the local override, or fix config.yml on the odd node.
+1. Align with SET CLUSTER SETTING default_isolation_level = &lt;value&gt;; and remove the local override, or fix config.yml on the odd node.
 
 <a id="configuration-2c0778179a"></a>
 ### Warning: Automatic ANALYZE is off
@@ -510,7 +510,7 @@ Below min_free_disk_bytes the node refuses writes with CADB0536. Free space also
 Suggested next steps (detector):
 
 1. Check SHOW ORPHAN TABLES / SHOW ORPHAN DATABASES: dropped objects keep their data until the retention window ends.
-1. Check MVCC history retention and old branches (SHOW BRANCHES FROM <db>) that pin old revisions.
+1. Check MVCC history retention and old branches (SHOW BRANCHES FROM &lt;db&gt;) that pin old revisions.
 1. Grow the volume before it fills; do not delete files under the data directory by hand.
 
 <a id="resources-27e33cb98c"></a>
@@ -553,7 +553,7 @@ Suggested next steps (detector):
   "window_to": "2026-10-11T00:00:00Z",
   "database": "shop",
   "kind": "select",
-  "sample_sql": "SELECT * FROM orders WHERE region = \u0027emea\u0027",
+  "sample_sql": "select * from orders where region = ?",
   "calls": 240,
   "mean_ms": 50,
   "total_ms": 12000,
@@ -649,7 +649,7 @@ Suggested next steps (detector):
   "database": "shop",
   "shape_id": "s-upd",
   "kind": "update",
-  "sample_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 7",
+  "sample_sql": "update orders set note = ? where id = ?",
   "window_from": "2026-10-10T23:45:00Z",
   "calls": 80,
   "errors": 8,
@@ -690,35 +690,35 @@ The database receives much more work than in the baseline. Check whether the ind
     {
       "shape_id": "s-slow",
       "kind": "select",
-      "sample_sql": "SELECT * FROM users WHERE email = \u0027a@b.com\u0027",
+      "sample_sql": "select * from users where email = ?",
       "recent_calls": 2400,
       "baseline_calls": 28800
     },
     {
       "shape_id": "s-upd",
       "kind": "update",
-      "sample_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 7",
+      "sample_sql": "update orders set note = ? where id = ?",
       "recent_calls": 480,
       "baseline_calls": 5760
     },
     {
       "shape_id": "s-ins",
       "kind": "insert",
-      "sample_sql": "INSERT INTO orders (id, note) VALUES (1, \u0027x\u0027)",
+      "sample_sql": "insert into orders (id, note) values (?, ?)",
       "recent_calls": 7440,
       "baseline_calls": 2880
     },
     {
       "shape_id": "s-scan",
       "kind": "select",
-      "sample_sql": "SELECT * FROM orders WHERE region = \u0027emea\u0027",
+      "sample_sql": "select * from orders where region = ?",
       "recent_calls": 240,
       "baseline_calls": 2880
     },
     {
       "shape_id": "s-new",
       "kind": "select",
-      "sample_sql": "SELECT count(*) FROM orders GROUP BY region",
+      "sample_sql": "select count(*) from orders group by region",
       "recent_calls": 600,
       "baseline_calls": 0
     }
@@ -1043,7 +1043,7 @@ Each waited up to the lock deadline before it failed (CADB0502). A slow failure 
 {
   "database": "shop",
   "fingerprint": "861fbd7f5b1d6e76",
-  "sample_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 42",
+  "sample_sql": "update orders set note = ? where id = ?",
   "failures": 18,
   "error_codes": {
     "CADB0502": 18
@@ -1186,7 +1186,7 @@ A write holds its locks until it commits or rolls back, and CANCEL QUERY cannot 
       "database": "shop",
       "kind": "update",
       "elapsed_ms": 95000,
-      "sql": "UPDATE orders SET note = \u0027x\u0027"
+      "sql": "update orders set note = ?"
     }
   ]
 }
@@ -1219,7 +1219,7 @@ A write holds its locks until it commits or rolls back, and CANCEL QUERY cannot 
       "database": "shop",
       "kind": "update",
       "elapsed_ms": 95000,
-      "sql": "UPDATE orders SET note = \u0027x\u0027"
+      "sql": "update orders set note = ?"
     }
   ]
 }
@@ -1384,7 +1384,7 @@ Statements never seen in the baseline now take a large share of the database's t
     {
       "shape_id": "s-new",
       "kind": "select",
-      "sample_sql": "SELECT count(*) FROM orders GROUP BY region",
+      "sample_sql": "select count(*) from orders group by region",
       "calls": 600,
       "mean_ms": 400,
       "full_scan_share": 0,

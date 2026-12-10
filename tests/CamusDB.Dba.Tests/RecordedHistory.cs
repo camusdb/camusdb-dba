@@ -213,7 +213,8 @@ internal static class RecordedHistory
             [("Table", "orders"), ("Index", "~pk"), ("Key", "id"), ("Unique", true), ("Include", null)],
             [("Table", "orders"), ("Index", "ix_used"), ("Key", "region, note DESC"), ("Unique", false), ("Include", "é <b>")],
         ]),
-        "SELECT 1" => FakeNode.Rows(("x", 1L), ("ratio", 0.5), ("text", "it's \"quoted\"")),
+        // run_diagnostic_query adds a limit of max_rows + 1 to a query without one.
+        _ when sql.StartsWith("SELECT 1", StringComparison.Ordinal) => FakeNode.Rows(("x", 1L), ("ratio", 0.5), ("text", "it's \"quoted\"")),
         _ => SqlResult.Empty,
     };
 

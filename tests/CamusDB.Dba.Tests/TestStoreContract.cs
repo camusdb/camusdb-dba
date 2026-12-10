@@ -165,14 +165,17 @@ public class TestStoreContract
         public Task<IReadOnlyList<StoredFinding>> ListFindingsAsync(string? cluster, FindingStatus? status, Severity? minSeverity, int limit = 100, CancellationToken ct = default) =>
             inner.ListFindingsAsync(cluster, status, minSeverity, limit, ct);
 
-        public Task<bool> SetFindingStatusAsync(string id, FindingStatus status, string? note, CancellationToken ct = default) => inner.SetFindingStatusAsync(id, status, note, ct);
+        public Task<bool> SetFindingStatusAsync(string id, FindingStatus status, string? note, long nowMs, Actor actor, CancellationToken ct = default) =>
+            inner.SetFindingStatusAsync(id, status, note, nowMs, actor, ct);
+
+        public Task<IReadOnlyList<FindingEvent>> FindingEventsAsync(string findingId, CancellationToken ct = default) => inner.FindingEventsAsync(findingId, ct);
 
         public Task MarkAgentRunAsync(IEnumerable<string> findingIds, long nowMs, CancellationToken ct = default) => inner.MarkAgentRunAsync(findingIds, nowMs, ct);
 
         public Task<long> AddRecommendationAsync(
             string findingId, string author, string summary, string diagnosis, IReadOnlyList<RecommendedAction> actions,
-            string evidence, string risk, string verification, string confidence, long nowMs, CancellationToken ct = default) =>
-            inner.AddRecommendationAsync(findingId, author, summary, diagnosis, actions, evidence, risk, verification, confidence, nowMs, ct);
+            string evidence, string risk, string verification, string confidence, long nowMs, Actor actor, CancellationToken ct = default) =>
+            inner.AddRecommendationAsync(findingId, author, summary, diagnosis, actions, evidence, risk, verification, confidence, nowMs, actor, ct);
 
         public Task<IReadOnlyList<Recommendation>> ListRecommendationsAsync(string? findingId, string? cluster = null, int limit = 100, CancellationToken ct = default) =>
             inner.ListRecommendationsAsync(findingId, cluster, limit, ct);
@@ -183,6 +186,8 @@ public class TestStoreContract
             inner.StartAgentRunAsync(cluster, command, findingIds, nowMs, ct);
 
         public Task FinishAgentRunAsync(long id, int exitCode, string output, long nowMs, CancellationToken ct = default) => inner.FinishAgentRunAsync(id, exitCode, output, nowMs, ct);
+
+        public Task<long?> LastAgentRunStartMsAsync(string cluster, CancellationToken ct = default) => inner.LastAgentRunStartMsAsync(cluster, ct);
     }
 
     [Test]

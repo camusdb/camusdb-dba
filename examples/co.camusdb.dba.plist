@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Runs the collector continuously on macOS. Replace /ABSOLUTE/PATH, then:
+  Runs the collector continuously on macOS. Replace /ABSOLUTE/PATH with the absolute path of this
+  repository and /ABSOLUTE/HOME with your home directory (launchd does not expand ~), then:
 
+    mkdir -p ~/Library/Logs/camusdb-dba && chmod 700 ~/Library/Logs/camusdb-dba
     cp examples/co.camusdb.dba.plist ~/Library/LaunchAgents/
     launchctl load ~/Library/LaunchAgents/co.camusdb.dba.plist
 
-  Logs go to /tmp/camusdb-dba.collector.log. On Linux, run the same command from a systemd unit.
+  Logs go to ~/Library/Logs/camusdb-dba/collector.log, which only you can read: they hold detector
+  failure messages. Not /tmp, which every local user can read.
+
+  Credentials: set the CAMUS_DBA_* variables that the configuration names in an EnvironmentVariables
+  dictionary of this file, and keep the file readable by you only (chmod 600).
+
+  On Linux, run the same command from a systemd unit.
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -26,9 +34,11 @@
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>Umask</key>
+  <integer>63</integer>
   <key>StandardOutPath</key>
-  <string>/tmp/camusdb-dba.collector.log</string>
+  <string>/ABSOLUTE/HOME/Library/Logs/camusdb-dba/collector.log</string>
   <key>StandardErrorPath</key>
-  <string>/tmp/camusdb-dba.collector.log</string>
+  <string>/ABSOLUTE/HOME/Library/Logs/camusdb-dba/collector.log</string>
 </dict>
 </plist>

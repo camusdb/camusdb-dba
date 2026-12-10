@@ -468,6 +468,7 @@ public static class HistoryScenarios
         newest.RunningQueries.Add(query);
         newest.OpenTransactions.Add(transaction);
         newest.Partitions.Add(partition);
+        newest.ExperimentBranches.AddRange(["dba_whatif_shop_1", "dba_whatif_shop_2"]);
 
         await d.StoreAsync(b, 0, ct, older, d.Node("n2", 0)).ConfigureAwait(false);
         await d.StoreAsync(b, 1, ct, newest, new NodeSnapshot { Cluster = d.Cluster, Node = "n2", TakenAtMs = d.Minute(1), Reachable = false, Error = "refused" }).ConfigureAwait(false);
@@ -480,6 +481,7 @@ public static class HistoryScenarios
         Equal(query, One(n1.RunningQueries, "NodeStatus.RunningQueries"), "A running query comes back with each field");
         Equal(transaction, One(n1.OpenTransactions, "NodeStatus.OpenTransactions"), "An open transaction comes back with each field");
         Equal(partition, One(n1.Partitions, "NodeStatus.Partitions"), "A partition comes back with each field, and a value that was not measured stays null");
+        Sequence(["dba_whatif_shop_1", "dba_whatif_shop_2"], n1.ExperimentBranches, "The experiment branches that the node lists come back in their order");
 
         NodeStatus n2 = status.Single(s => s.Node == "n2");
         Equal((false, (string?)"refused", (NodeResources?)null), (n2.Reachable, n2.Error, n2.Resources), "A node that stopped to answer is not reachable, and its old resources are not shown as new");

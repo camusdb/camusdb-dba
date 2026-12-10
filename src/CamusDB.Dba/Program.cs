@@ -13,6 +13,7 @@ using CamusDB.Dba.Core.Detection;
 using CamusDB.Dba.Core.Monitoring;
 using CamusDB.Dba.Core.Reporting;
 using CamusDB.Dba.Core.History;
+using CamusDB.Dba.Core.Safety;
 using CamusDB.Dba.Mcp;
 using CamusDB.Dba.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,13 +31,22 @@ const string Usage = """
                                    Without --once it runs every collect_interval_seconds.
       detect                       Run the detectors over the stored history only.
       findings [--all] [--json]    List open findings (or all with --all).
-      report [--out <file>]        Write a Markdown report of the open findings.
+      set-status <id> <status> [--note <text>]
+                                   Set a finding to open, acknowledged or suppressed, as the
+                                   operator. Only an operator can suppress a finding that a
+                                   headless agent run sees.
+      report [--out <file>] [--raw-sql]
+                                   Write a Markdown report of the open findings. Statement text
+                                   is normalized unless --raw-sql is given.
       agent [--cluster <name>]     Run the coding agent now for the eligible findings.
       mcp                          Serve the MCP tools over stdio (for Claude Code and Codex).
       init [--out <file>]          Write an example configuration file.
 
-    The configuration is read from --config, $CAMUS_DBA_CONFIG, or ./camusdb-dba.json; with none,
-    one unauthenticated cluster at http://localhost:5095 is watched.
+    The configuration is read from --config, else $CAMUS_DBA_CONFIG, else camusdb-dba.json next to
+    the binary. A file in the current directory is read only when one of the first two names it.
+    With no file, one unauthenticated cluster at http://localhost:5095 is watched, with a warning.
+    The configuration path, the endpoints and the names of the credential variables are printed to
+    stderr at startup.
     """;
 
 if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
@@ -60,15 +70,23 @@ if (command == "init")
     }
 
     File.WriteAllText(path, JsonSerializer.Serialize(DbaConfig.Default(), DbaConfig.JsonOptions));
-    Console.WriteLine($"Wrote {path}. Edit the clusters, then run: camusdb-dba collect --once");
+    Console.WriteLine($"Wrote {path}. Edit the clusters, then run: camusdb-dba collect --once --config {path}");
     return 0;
 }
 
+// A headless agent run hands the MCP server a run file: the configuration the collector read, the
+// run id, and the credentials of the cluster under diagnosis (see AgentRunFile).
+AgentRunFile? run = null;
 DbaConfig config;
 
 try
 {
-    config = DbaConfig.Load(Option("--config"));
+    if (command == "mcp")
+        run = AgentRunFile.FromEnvironment();
+
+    // The run file's configuration comes before $CAMUS_DBA_CONFIG: scripts/mcp.sh sets that
+    // variable to the repository's file, and Codex does not pass the collector's value through.
+    config = DbaConfig.Load(Option("--config") ?? run?.Config);
 }
 catch (Exception ex)
 {
@@ -76,19 +94,36 @@ catch (Exception ex)
     return 2;
 }
 
+// stderr, so stdout stays clean for the MCP protocol, findings --json and the report.
+foreach (string line in config.Describe())
+    Console.Error.WriteLine(line);
+
+// The credentials of a headless run come from its run file, not from the environment.
+foreach (string warning in config.Warnings(credentialsFromEnvironment: run is null))
+    Console.Error.WriteLine($"warning: {warning}");
+
 if (command == "mcp")
 {
     HostApplicationBuilder builder = Host.CreateApplicationBuilder([]);
 
-    // stdout carries the MCP protocol; anything else written there breaks it.
+    // stdout carries the MCP protocol; anything else written there breaks it. The SDK logs a tool
+    // that fails with its stack trace, and the coding agent keeps stderr in its logs, so each event
+    // is written as one line without the stack trace.
     builder.Logging.ClearProviders();
-    builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
+    builder.Logging.AddProvider(new StderrLoggerProvider());
     builder.Logging.SetMinimumLevel(LogLevel.Warning);
+
+    if (run is not null)
+        Console.Error.WriteLine($"serving headless agent run {run.AgentRunId} for cluster '{run.Cluster}'");
 
     builder.Services
         .AddMcpServer()
         .WithStdioServerTransport()
-        .WithDbaTools(config, () => SqliteBackends.FromConfig(config), new CamusNodeClientFactory(config));
+        .WithDbaTools(
+            config,
+            () => SqliteBackends.FromConfig(config),
+            new CamusNodeClientFactory(config, run?.CredentialSource()),
+            run is null ? Actor.InteractiveSession : Actor.AgentRun(run.AgentRunId));
 
     await builder.Build().RunAsync();
     return 0;
@@ -177,12 +212,36 @@ switch (command)
         return 0;
     }
 
+    case "set-status":
+    {
+        if (args.Length < 3 || args[1].StartsWith("--", StringComparison.Ordinal) || args[2].StartsWith("--", StringComparison.Ordinal))
+        {
+            Console.Error.WriteLine("Usage: camusdb-dba set-status <finding id> <open|acknowledged|suppressed> [--note <text>]");
+            return 2;
+        }
+
+        if (!Enum.TryParse(args[2], ignoreCase: true, out FindingStatus status) || status == FindingStatus.Resolved)
+        {
+            Console.Error.WriteLine($"'{args[2]}' is not open, acknowledged or suppressed. A finding resolves on its own when the detector stops seeing it.");
+            return 2;
+        }
+
+        if (!await backends.Findings.SetFindingStatusAsync(args[1], status, Option("--note"), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Actor.Operator, cts.Token))
+        {
+            Console.Error.WriteLine($"No finding with id '{args[1]}'.");
+            return 1;
+        }
+
+        Log($"{args[1]} is now {status.ToString().ToLowerInvariant()}");
+        return 0;
+    }
+
     case "report":
     {
         List<string> reports = [];
 
         foreach (ClusterConfig cluster in config.Clusters)
-            reports.Add(await MarkdownReport.RenderAsync(backends.History, backends.Findings, cluster.Name, Flag("--all"), ct: cts.Token));
+            reports.Add(await MarkdownReport.RenderAsync(backends.History, backends.Findings, cluster.Name, Flag("--all"), includeRawSql: Flag("--raw-sql"), ct: cts.Token));
 
         string text = string.Join("\n\n---\n\n", reports);
         string? path = Option("--out");

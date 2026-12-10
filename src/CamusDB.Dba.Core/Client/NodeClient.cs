@@ -107,8 +107,22 @@ public interface INodeClient
     /// <summary>The endpoint this client talks to. Every call goes to this node and no other.</summary>
     string Endpoint { get; }
 
-    /// <summary>Runs a read statement and reads at most <paramref name="cap"/> rows (all when 0).</summary>
+    /// <summary>
+    /// Runs a statement the agent wrote itself (a constant <c>SHOW</c>, for example) as an autocommit
+    /// statement, and reads at most <paramref name="cap"/> rows (all when 0). Text that came from the
+    /// coding agent or from the cluster goes through <see cref="ReadOnlyQueryAsync"/>, by way of
+    /// <see cref="Safety.GuardedQuery"/>.
+    /// </summary>
     Task<SqlResult> QueryAsync(string? database, string sql, int cap, CancellationToken ct);
+
+    /// <summary>
+    /// Runs a statement inside a transaction that the client declares read-only, reads at most
+    /// <paramref name="cap"/> rows (all when 0) and rolls the transaction back. The server refuses a
+    /// write, schema DDL, <c>nextval()</c> and <c>setval()</c> in such a transaction, whatever the
+    /// statement text looks like. Rows are pulled one at a time, so the rest of a large result is
+    /// never read.
+    /// </summary>
+    Task<SqlResult> ReadOnlyQueryAsync(string database, string sql, int cap, CancellationToken ct);
 
     /// <summary>Reads the node's disk, CPU and memory.</summary>
     Task<CamusNodeStats> GetNodeStatsAsync(CancellationToken ct);
@@ -130,6 +144,33 @@ public sealed record NodeCredentials(string? User, string? Password, string? Acc
 {
     /// <summary>Hides the secrets, so that a log of the record shows none.</summary>
     public override string ToString() => $"NodeCredentials {{ User = {User} }}";
+
+    /// <summary>
+    /// The credentials of <paramref name="cluster"/>: what <paramref name="source"/> gives, else the
+    /// environment variables that the cluster names. A variable that the configuration names but
+    /// that has no value is an error, not a connection without a credential: the operator meant to
+    /// authenticate.
+    /// </summary>
+    /// <exception cref="CredentialMissingException">A named variable is not set or is empty.</exception>
+    public static async ValueTask<NodeCredentials> ResolveAsync(ClusterConfig cluster, NodeCredentialSource? source, CancellationToken ct)
+    {
+        if (source is not null && await source(cluster, ct).ConfigureAwait(false) is { } given)
+            return given;
+
+        string? Read(string? variable)
+        {
+            if (variable is null)
+                return null;
+
+            string? value = Environment.GetEnvironmentVariable(variable);
+
+            return string.IsNullOrEmpty(value)
+                ? throw new CredentialMissingException($"Cluster '{cluster.Name}' names the environment variable {variable}, but it is not set or it is empty.")
+                : value;
+        }
+
+        return new NodeCredentials(Read(cluster.UserEnv), Read(cluster.PasswordEnv), Read(cluster.AccessTokenEnv));
+    }
 }
 
 /// <summary>
@@ -187,20 +228,13 @@ public sealed class CamusNodeClient : INodeClient
         builder.Config["Protocol"] = cluster.Protocol;
         builder.Config["Timeout"] = (timeoutOverride ?? timeoutSeconds).ToString(CultureInfo.InvariantCulture);
 
-        NodeCredentials login = (credentials is null ? null : await credentials(cluster, ct).ConfigureAwait(false)) ?? FromEnvironment();
+        NodeCredentials login = await NodeCredentials.ResolveAsync(cluster, credentials, ct).ConfigureAwait(false);
 
         Set(builder, "User", login.User);
         Set(builder, "Password", login.Password);
         Set(builder, "AccessToken", login.AccessToken);
 
         return builder;
-    }
-
-    private NodeCredentials FromEnvironment()
-    {
-        static string? Read(string? variable) => variable is null ? null : Environment.GetEnvironmentVariable(variable);
-
-        return new NodeCredentials(Read(cluster.UserEnv), Read(cluster.PasswordEnv), Read(cluster.AccessTokenEnv));
     }
 
     private static void Set(CamusConnectionStringBuilder builder, string key, string? value)
@@ -224,6 +258,48 @@ public sealed class CamusNodeClient : INodeClient
         CamusDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         await using ConfiguredAsyncDisposable closingReader = reader.ConfigureAwait(false);
 
+        return await ReadAsync(reader, cap, ct).ConfigureAwait(false);
+    }
+
+    public async Task<SqlResult> ReadOnlyQueryAsync(string database, string sql, int cap, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(database))
+            throw new ArgumentException("A read-only transaction needs a database.", nameof(database));
+
+        CamusConnection connection = await OpenAsync(database, ct).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable closing = connection.ConfigureAwait(false);
+
+        // Snapshot is Serializable and ReadOnly: a lock-free, consistent read that the server marks
+        // as declared read-only, so it refuses writes, DDL and sequence draws.
+        CamusTransaction transaction = await connection.BeginTransactionAsync(CamusTransactionOptions.Snapshot, ct).ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable closingTransaction = transaction.ConfigureAwait(false);
+
+        try
+        {
+            using CamusCommand command = connection.CreateSelectCommand(sql);
+            command.Transaction = transaction;
+
+            CamusDataReader reader = await command.ExecuteStreamReaderAsync(ct).ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable closingReader = reader.ConfigureAwait(false);
+
+            return await ReadAsync(reader, cap, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The statement already failed or returned its rows. A rollback that fails leaves a
+                // read-only snapshot that the server expires on its own; it holds no lock.
+            }
+        }
+    }
+
+    private static async Task<SqlResult> ReadAsync(CamusDataReader reader, int cap, CancellationToken ct)
+    {
         List<string> columns = [];
         for (int i = 0; i < reader.FieldCount; i++)
             columns.Add(reader.GetName(i));
@@ -289,6 +365,9 @@ public sealed class CamusNodeClient : INodeClient
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 }
+
+/// <summary>Raised when the configuration names a credential variable that has no value.</summary>
+public sealed class CredentialMissingException(string message) : Exception(message);
 
 /// <summary>Builds the node clients of a cluster, in the order of <see cref="ClusterConfig.Nodes"/>. Replaced in tests.</summary>
 public interface INodeClientFactory

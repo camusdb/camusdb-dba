@@ -7,6 +7,7 @@
 
 using CamusDB.Dba.Core.Client;
 using CamusDB.Dba.Core.Config;
+using CamusDB.Dba.Core.Detection;
 using CamusDB.Dba.Core.History;
 using CamusDB.Dba.Core.Tools;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,10 +27,12 @@ public static class DbaToolsRegistration
     /// <param name="config">The configuration of the agent.</param>
     /// <param name="openBackends">Opens the stores. The service provider disposes the result.</param>
     /// <param name="clients">Builds the node clients.</param>
-    public static IMcpServerBuilder WithDbaTools(this IMcpServerBuilder server, DbaConfig config, Func<DbaBackends> openBackends, INodeClientFactory clients)
+    /// <param name="actor">Who calls the tools: <see cref="Actor.AgentRun"/> for a headless run that the
+    /// collector started, <see cref="Actor.InteractiveSession"/> (the default) when a person runs the agent.</param>
+    public static IMcpServerBuilder WithDbaTools(this IMcpServerBuilder server, DbaConfig config, Func<DbaBackends> openBackends, INodeClientFactory clients, Actor? actor = null)
     {
         server.Services.AddSingleton(_ => openBackends());
-        server.Services.AddSingleton(s => new DbaToolService(config, s.GetRequiredService<DbaBackends>(), clients));
+        server.Services.AddSingleton(s => new DbaToolService(config, s.GetRequiredService<DbaBackends>(), clients, actor: actor));
         server.WithTools<DbaTools>();
 
         server.Services.PostConfigure<McpServerOptions>(options =>

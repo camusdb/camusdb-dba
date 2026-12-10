@@ -1,12 +1,18 @@
 {
-  // Copy to camusdb-dba.json at the repository root and edit.
-  // Credentials are never stored here: name the environment variables that hold them.
+  // Copy to camusdb-dba.json at the repository root and edit. Name it with --config or
+  // $CAMUS_DBA_CONFIG: a file in the current directory is not read by itself.
+  // Credentials are never stored here: name the environment variables that hold them. Each name
+  // must start with CAMUS_DBA_.
 
   "store_path": "~/.camusdb-dba/history.db",
   "collect_interval_seconds": 60,
   "table_stats_every_cycles": 10,
   "retention_days": 30,
   "statement_timeout_seconds": 15,
+
+  // Live statements (explain_query, run_diagnostic_query, whatif_index, collect_now) that one MCP
+  // server sends per minute. They run one at a time.
+  "live_statements_per_minute": 30,
 
   "clusters": [
     {
@@ -62,14 +68,22 @@
   "agent": {
     "enabled": false,
     "command": "claude",
-    "args": ["-p", "{prompt}", "--mcp-config", ".mcp.json", "--strict-mcp-config", "--allowedTools", "mcp__camusdb-dba", "--output-format", "text"],
+    "args": ["-p", "{prompt}", "--append-system-prompt-file", "{workdir}/AGENTS.md", "--mcp-config", ".mcp.json", "--strict-mcp-config", "--allowedTools", "mcp__camusdb-dba", "--output-format", "text"],
+    // null: the directory of this file. It must hold AGENTS.md.
     "working_directory": null,
     "min_severity": "warning",
     "cooldown_minutes": 240,
+    "min_minutes_between_runs": 30,
     "timeout_minutes": 20
   }
 
-  // For Codex instead, register the MCP server (examples/codex-config.toml), then use:
+  // For Codex instead: a read-only sandbox, no user configuration (so no other MCP server or hook),
+  // and the run file passed to the MCP server explicitly.
   //   "command": "codex",
-  //   "args": ["exec", "{prompt}"]
+  //   "args": ["exec", "--sandbox", "read-only", "--ignore-user-config", "--ephemeral",
+  //            "-c", "mcp_servers.camusdb-dba.command=\"{workdir}/scripts/mcp.sh\"",
+  //            "-c", "mcp_servers.camusdb-dba.env={CAMUS_DBA_RUN_FILE=\"{run_file}\"}",
+  //            "-c", "mcp_servers.camusdb-dba.startup_timeout_sec=120",
+  //            "-c", "mcp_servers.camusdb-dba.tool_timeout_sec=600",
+  //            "{prompt}"]
 }

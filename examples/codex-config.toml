@@ -1,5 +1,8 @@
-# Add this server to ~/.codex/config.toml so Codex can use the camusdb-dba tools.
-# Replace the path with the absolute path of this repository.
+# Add this server to ~/.codex/config.toml so Codex can use the camusdb-dba tools in an interactive
+# session. Replace the path with the absolute path of this repository.
+#
+# A headless run from the collector does not read this file: its arguments run Codex with
+# --ignore-user-config and declare the server with -c (see camusdb-dba.example.json).
 #
 # Equivalent command:
 #   codex mcp add camusdb-dba -- /ABSOLUTE/PATH/camusdb-dba/scripts/mcp.sh

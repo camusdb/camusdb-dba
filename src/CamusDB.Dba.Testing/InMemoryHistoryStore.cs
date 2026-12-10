@@ -272,6 +272,7 @@ public sealed class InMemoryHistoryStore : IHistoryReader, ISnapshotSink
             {
                 OpenTransactions = [.. s.OpenTransactions],
                 Partitions = [.. s.Partitions],
+                ExperimentBranches = [.. s.ExperimentBranches],
             })], ct);
 
     /// <inheritdoc/>

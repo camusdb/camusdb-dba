@@ -122,6 +122,11 @@ public sealed class DetectionSummary
 /// <para><b>A detector that fails or skips does not touch its findings.</b> Resolving a finding
 /// because the detector could not look would tell the operator a problem went away when nobody
 /// checked. Only a detector that ran and did not report a finding counts a clean run for it.</para>
+///
+/// <para><b>Only the collector's own pass counts clean runs.</b> <c>collect_now</c> runs the
+/// detectors with <c>countCleanRuns: false</c>: it opens and refreshes findings, but resolves
+/// none. Otherwise a pass from the MCP server between two collector cycles would count as a clean
+/// run of its own, and a finding would resolve after fewer cycles than the threshold says.</para>
 /// </summary>
 public sealed class DetectionEngine
 {
@@ -150,7 +155,7 @@ public sealed class DetectionEngine
         new WorkloadChangeDetector(),
     ];
 
-    public async Task<DetectionSummary> RunAsync(DetectionContext context, CancellationToken ct)
+    public async Task<DetectionSummary> RunAsync(DetectionContext context, CancellationToken ct, bool countCleanRuns = true)
     {
         DetectionSummary summary = new() { Cluster = context.Cluster.Name };
 
@@ -203,9 +208,10 @@ public sealed class DetectionEngine
                 }
             }
 
-            summary.Resolved += await findings
-                .MarkCleanRunsAsync(context.Cluster.Name, detector.Name, reported, context.Thresholds.ResolveAfterCleanRuns, context.NowMs, ct)
-                .ConfigureAwait(false);
+            if (countCleanRuns)
+                summary.Resolved += await findings
+                    .MarkCleanRunsAsync(context.Cluster.Name, detector.Name, reported, context.Thresholds.ResolveAfterCleanRuns, context.NowMs, ct)
+                    .ConfigureAwait(false);
         }
 
         return summary;

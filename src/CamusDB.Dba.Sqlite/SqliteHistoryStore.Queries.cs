@@ -106,7 +106,7 @@ public sealed partial class SqliteHistoryStore
     /// <summary>The newest snapshot of every node of the cluster.</summary>
     public Task<IReadOnlyList<NodeStatus>> LatestNodeStatusAsync(string cluster, CancellationToken ct = default) =>
         QueryAsync("""
-            SELECT s.node, s.taken_ms, s.reachable, s.error, s.capabilities, s.view_errors, s.resources, s.running, s.transactions, s.partitions
+            SELECT s.node, s.taken_ms, s.reachable, s.error, s.capabilities, s.view_errors, s.resources, s.running, s.transactions, s.partitions, s.branches
             FROM snapshots s
             WHERE s.cluster = $c AND s.taken_ms = (SELECT MAX(taken_ms) FROM snapshots x WHERE x.cluster = s.cluster AND x.node = s.node)
             ORDER BY s.node
@@ -118,6 +118,7 @@ public sealed partial class SqliteHistoryStore
             {
                 OpenTransactions = JsonList<OpenTransactionRow>(r, 8),
                 Partitions = JsonList<PartitionRow>(r, 9),
+                ExperimentBranches = JsonList<string>(r, 10),
             },
             ct, ("$c", cluster));
 

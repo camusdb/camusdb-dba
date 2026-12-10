@@ -131,7 +131,39 @@ public sealed record Recommendation(
     string Risk,
     string Verification,
     string Confidence,
-    string Status);
+    string Status,
+    string RecordedBy = Recommendation.UnknownRecorder,
+    long? AgentRunId = null)
+{
+    /// <summary>
+    /// <see cref="RecordedBy"/> of a recommendation that a store kept from before it recorded who
+    /// stored each one.
+    /// </summary>
+    public const string UnknownRecorder = "unknown (recorded before the store kept this)";
+}
+
+/// <summary>
+/// Who changed the agent's state. The coding agent fills in the <c>author</c> of a recommendation
+/// itself, so that text proves nothing; this is set by the process that stores the change.
+/// </summary>
+public sealed record Actor(string Kind, long? AgentRunId)
+{
+    /// <summary>A person, through the command line.</summary>
+    public static readonly Actor Operator = new("operator", null);
+
+    /// <summary>A coding agent in an interactive session, where a person can see and approve its tool calls.</summary>
+    public static readonly Actor InteractiveSession = new("interactive session", null);
+
+    /// <summary>A headless agent run that the collector started; nobody approves its tool calls.</summary>
+    public static Actor AgentRun(long id) => new("agent run", id);
+
+    public bool IsHeadless => AgentRunId is not null;
+
+    public override string ToString() => AgentRunId is { } id ? $"{Kind} {id}" : Kind;
+}
+
+/// <summary>One change of a finding's status, kept so an operator can see who silenced what, and when.</summary>
+public sealed record FindingEvent(string FindingId, long AtMs, string Actor, long? AgentRunId, string? OldStatus, string NewStatus, string? Note);
 
 /// <summary>What happened to a finding when a detector run reported it.</summary>
 public enum UpsertOutcome

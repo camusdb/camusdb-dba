@@ -27,7 +27,8 @@
   "first_seen": "2026-10-10T23:30:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 7,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### configuration-2c0778179a
 {
@@ -63,7 +64,8 @@
   "first_seen": "2026-10-01T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 17,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### configuration-40b0e28523
 {
@@ -99,7 +101,8 @@
   "first_seen": "2026-10-10T23:30:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 7,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### configuration-ac93e19897
 {
@@ -129,7 +132,8 @@
   "first_seen": "2026-10-01T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 17,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### configuration-c8304a5496
 {
@@ -160,7 +164,8 @@
   "first_seen": "2026-10-10T23:30:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 7,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### configuration-f2c61d153b
 {
@@ -198,7 +203,8 @@
   "first_seen": "2026-10-01T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 17,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### contention-071b3c744c
 {
@@ -220,7 +226,7 @@
         "database": "shop",
         "kind": "update",
         "elapsed_ms": 95000,
-        "sql": "UPDATE orders SET note = \u0027x\u0027"
+        "sql": "update orders set note = ?"
       }
     ]
   },
@@ -232,7 +238,8 @@
   "first_seen": "2026-10-11T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 1,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### contention-0b11dedbfd
 {
@@ -265,7 +272,7 @@
         "idle_ms": 45000,
         "modified_keys": 3,
         "holds_ddl_lock": false,
-        "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1"
+        "last_sql": "update orders set note = ? where id = ?"
       }
     ]
   },
@@ -278,7 +285,8 @@
   "first_seen": "2026-10-11T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 1,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### contention-1d6939da4f
 {
@@ -295,7 +303,7 @@
     "database": "shop",
     "shape_id": "s-upd",
     "kind": "update",
-    "sample_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 7",
+    "sample_sql": "update orders set note = ? where id = ?",
     "window_from": "2026-10-10T23:45:00Z",
     "calls": 80,
     "errors": 8,
@@ -313,7 +321,8 @@
   "first_seen": "2026-10-02T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 16,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### contention-4719d1178f
 {
@@ -329,7 +338,7 @@
   "evidence": {
     "database": "shop",
     "fingerprint": "861fbd7f5b1d6e76",
-    "sample_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 42",
+    "sample_sql": "update orders set note = ? where id = ?",
     "failures": 18,
     "error_codes": {
       "CADB0502": 18
@@ -344,7 +353,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### contention-8aed0d9781
 {
@@ -366,7 +376,7 @@
         "database": "shop",
         "kind": "update",
         "elapsed_ms": 95000,
-        "sql": "UPDATE orders SET note = \u0027x\u0027"
+        "sql": "update orders set note = ?"
       }
     ]
   },
@@ -378,7 +388,8 @@
   "first_seen": "2026-10-11T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 1,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### contention-94e425f011
 {
@@ -433,7 +444,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### contention-bc50a2c4c7
 {
@@ -488,7 +500,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### contention-ca0f7ce5d3
 {
@@ -521,7 +534,7 @@
         "idle_ms": 45000,
         "modified_keys": 3,
         "holds_ddl_lock": false,
-        "last_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 1"
+        "last_sql": "update orders set note = ? where id = ?"
       }
     ]
   },
@@ -534,7 +547,8 @@
   "first_seen": "2026-10-11T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 1,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### latency-702e15343d
 {
@@ -551,7 +565,7 @@
     "database": "shop",
     "shape_id": "s-slow",
     "kind": "select",
-    "sample_sql": "SELECT * FROM users WHERE email = \u0027a@b.com\u0027",
+    "sample_sql": "select * from users where email = ?",
     "recent": {
       "from": "2026-10-10T23:45:00Z",
       "to": "2026-10-11T00:00:00Z",
@@ -593,7 +607,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### latency-9aea741731
 {
@@ -625,7 +640,7 @@
         "spills": 6,
         "failed": 0,
         "error_codes": [],
-        "sample_sql": "SELECT * FROM orders WHERE region = \u0027r44\u0027"
+        "sample_sql": "select * from orders where region = ?"
       },
       {
         "database": "shop",
@@ -637,7 +652,7 @@
         "error_codes": [
           "CADB0502"
         ],
-        "sample_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 42"
+        "sample_sql": "update orders set note = ? where id = ?"
       }
     ]
   },
@@ -648,7 +663,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### missing_index-6b74899db0
 {
@@ -667,7 +683,7 @@
     "window_to": "2026-10-11T00:00:00Z",
     "database": "shop",
     "kind": "select",
-    "sample_sql": "SELECT * FROM orders WHERE region = \u0027emea\u0027",
+    "sample_sql": "select * from orders where region = ?",
     "calls": 240,
     "mean_ms": 50,
     "total_ms": 12000,
@@ -708,7 +724,8 @@
   "first_seen": "2026-10-02T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 16,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### observability-052ad14f19
 {
@@ -735,7 +752,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### observability-1dcfcdeadb
 {
@@ -761,7 +779,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### observability-2fff52a257
 {
@@ -786,7 +805,8 @@
   "first_seen": "2026-10-01T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 17,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### observability-a798554d85
 {
@@ -813,7 +833,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### observability-adeb128449
 {
@@ -840,7 +861,8 @@
   "first_seen": "2026-10-01T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 17,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### observability-d5bcb3bbfa
 {
@@ -866,7 +888,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### resources-226eb70774
 {
@@ -893,7 +916,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### resources-27e33cb98c
 {
@@ -918,7 +942,8 @@
   "first_seen": "2026-10-01T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 17,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### resources-5548ccff8d
 {
@@ -962,7 +987,8 @@
   "first_seen": "2026-10-11T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 1,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### resources-5677bdbb0d
 {
@@ -1018,7 +1044,8 @@
   "first_seen": "2026-10-10T23:55:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 2,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### resources-716f607749
 {
@@ -1045,7 +1072,8 @@
   "first_seen": "2026-10-11T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 1,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### resources-a3f3abab94
 {
@@ -1101,7 +1129,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### resources-bdc05aa675
 {
@@ -1128,7 +1157,8 @@
   "first_seen": "2026-10-10T23:50:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 3,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### resources-d5fae715b5
 {
@@ -1157,7 +1187,8 @@
   "first_seen": "2026-10-01T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 17,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### resources-f09a3f0bfe
 {
@@ -1183,7 +1214,8 @@
   "first_seen": "2026-10-01T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 17,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### stale_statistics-253d340400
 {
@@ -1223,7 +1255,8 @@
   "first_seen": "2026-10-02T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 16,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### stale_statistics-f0f8ac4f43
 {
@@ -1264,7 +1297,8 @@
   "first_seen": "2026-10-04T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 14,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### unused_index-7ccaaaaf0b
 {
@@ -1306,7 +1340,8 @@
   "first_seen": "2026-10-08T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 10,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### workload_change-5672dd0104
 {
@@ -1330,35 +1365,35 @@
       {
         "shape_id": "s-slow",
         "kind": "select",
-        "sample_sql": "SELECT * FROM users WHERE email = \u0027a@b.com\u0027",
+        "sample_sql": "select * from users where email = ?",
         "recent_calls": 2400,
         "baseline_calls": 28800
       },
       {
         "shape_id": "s-upd",
         "kind": "update",
-        "sample_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 7",
+        "sample_sql": "update orders set note = ? where id = ?",
         "recent_calls": 480,
         "baseline_calls": 5760
       },
       {
         "shape_id": "s-ins",
         "kind": "insert",
-        "sample_sql": "INSERT INTO orders (id, note) VALUES (1, \u0027x\u0027)",
+        "sample_sql": "insert into orders (id, note) values (?, ?)",
         "recent_calls": 7440,
         "baseline_calls": 2880
       },
       {
         "shape_id": "s-scan",
         "kind": "select",
-        "sample_sql": "SELECT * FROM orders WHERE region = \u0027emea\u0027",
+        "sample_sql": "select * from orders where region = ?",
         "recent_calls": 240,
         "baseline_calls": 2880
       },
       {
         "shape_id": "s-new",
         "kind": "select",
-        "sample_sql": "SELECT count(*) FROM orders GROUP BY region",
+        "sample_sql": "select count(*) from orders group by region",
         "recent_calls": 600,
         "baseline_calls": 0
       }
@@ -1371,7 +1406,8 @@
   "first_seen": "2026-10-02T00:00:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 16,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### workload_change-79be58b5d7
 {
@@ -1392,7 +1428,7 @@
       {
         "shape_id": "s-new",
         "kind": "select",
-        "sample_sql": "SELECT count(*) FROM orders GROUP BY region",
+        "sample_sql": "select count(*) from orders group by region",
         "calls": 600,
         "mean_ms": 400,
         "full_scan_share": 0,
@@ -1408,7 +1444,8 @@
   "first_seen": "2026-10-10T23:30:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 7,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### workload_change-c7104602e8
 {
@@ -1433,7 +1470,8 @@
   "first_seen": "2026-10-10T23:30:00Z",
   "last_seen": "2026-10-11T00:00:00Z",
   "occurrences": 7,
-  "recommendations": []
+  "recommendations": [],
+  "status_changes": []
 }
 ### unknown id
 McpException: No finding with id 'missing'.
@@ -1483,7 +1521,17 @@ McpException: No finding with id 'missing'.
       "risk": "backfill load",
       "verification": "top_statements: mean_ms \u003C 20",
       "confidence": "high",
-      "status": "proposed"
+      "status": "proposed",
+      "recorded_by": "interactive session"
+    }
+  ],
+  "status_changes": [
+    {
+      "at": "2026-10-11T00:00:00Z",
+      "actor": "interactive session",
+      "old_status": "open",
+      "new_status": "acknowledged",
+      "note": "known"
     }
   ]
 }

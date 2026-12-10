@@ -4,7 +4,6 @@
     "database": "shop",
     "fingerprint": "75d815e75faea0ed",
     "normalized": "select * from orders where region = ?",
-    "sample_sql": "SELECT * FROM orders WHERE region = \u0027r44\u0027",
     "count": 42,
     "nodes": [
       "n2",
@@ -26,7 +25,6 @@
     "database": "shop",
     "fingerprint": "861fbd7f5b1d6e76",
     "normalized": "update orders set note = ? where id = ?",
-    "sample_sql": "UPDATE orders SET note = \u0027x\u0027 WHERE id = 42",
     "count": 18,
     "nodes": [
       "n2",
@@ -63,7 +61,7 @@
       "full_scan": true,
       "spilled": true,
       "outcome": "completed",
-      "sql": "SELECT * FROM orders WHERE region = \u0027r44\u0027",
+      "sql": "select * from orders where region = ?",
       "fingerprint": "75d815e75faea0ed"
     },
     "started_at": "2026-10-10T23:59:40Z"
@@ -82,7 +80,7 @@
       "full_scan": true,
       "spilled": true,
       "outcome": "completed",
-      "sql": "SELECT * FROM orders WHERE region = \u0027r44\u0027",
+      "sql": "select * from orders where region = ?",
       "fingerprint": "75d815e75faea0ed"
     },
     "started_at": "2026-10-10T23:59:40Z"
@@ -101,7 +99,7 @@
       "full_scan": true,
       "spilled": false,
       "outcome": "completed",
-      "sql": "SELECT * FROM orders WHERE region = \u0027r43\u0027",
+      "sql": "select * from orders where region = ?",
       "fingerprint": "75d815e75faea0ed"
     },
     "started_at": "2026-10-10T23:59:20Z"
@@ -113,7 +111,6 @@
     "database": "shop",
     "fingerprint": "75d815e75faea0ed",
     "normalized": "select * from orders where region = ?",
-    "sample_sql": "SELECT * FROM orders WHERE region = \u0027r44\u0027",
     "count": 114,
     "nodes": [
       "n2",

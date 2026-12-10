@@ -5,6 +5,7 @@
  * file that was distributed with this source code.
  */
 
+using System.Text.RegularExpressions;
 using CamusDB.Client;
 using CamusDB.Dba.Core.Analysis;
 using CamusDB.Dba.Core.Client;
@@ -30,9 +31,32 @@ namespace CamusDB.Dba.Core.Collection;
 /// <c>SHOW SLOW QUERIES</c> or <c>SHOW STATEMENT STATS</c> in themselves. The other <c>SHOW</c>
 /// statements can appear in the slow query log when its threshold is <c>0</c>; the detectors drop
 /// <c>show_*</c> kinds for that reason.</para>
+///
+/// <para><b>The database filters apply to every view.</b> The node-local views answer for every
+/// database, so the collector drops each row of a database that <see cref="DbaConfig.Watches"/>
+/// refuses before anything is stored: an excluded database's statement text never reaches the
+/// history, the coding agent or a report.</para>
+///
+/// <para><b>Settings whose name says they are secret are masked</b> before they are stored, as a
+/// second line behind the server, which already masks its own secret settings.</para>
 /// </summary>
-public sealed class SnapshotCollector
+public sealed partial class SnapshotCollector
 {
+    /// <summary>The value stored in place of a setting that <see cref="SecretSetting"/> matches.</summary>
+    public const string Masked = "********";
+
+    // The last word of the name: node_secret, bootstrap_superuser_password, access_token_server_key.
+    // Not access_token_ttl or password_hash_iterations, which are numbers the configuration detector
+    // compares between nodes.
+    [GeneratedRegex(@"(^|[_.])(password|passwd|secret|token|credentials?|key)$", RegexOptions.IgnoreCase)]
+    private static partial Regex SecretSetting();
+
+    /// <summary>True for a setting whose name says that its value is a secret.</summary>
+    public static bool IsSecretSetting(string name) => SecretSetting().IsMatch(name);
+
+    /// <summary><see cref="Masked"/> for a secret setting with a value; otherwise the value.</summary>
+    public static string? MaskSetting(string name, string? value) => IsSecretSetting(name) ? Mask(value) : value;
+
     /// <summary>Statements and open transactions younger than this are not stored; they are normal traffic.</summary>
     public const double RunningQueryMinElapsedMs = 1000;
 
@@ -91,7 +115,10 @@ public sealed class SnapshotCollector
         {
             SqlResult databases = await node.QueryAsync(null, "SHOW DATABASES", 0, ct).ConfigureAwait(false);
             snapshot.Reachable = true;
-            snapshot.Databases.AddRange(FilterDatabases(cluster, databases.Rows.Select(r => r.GetString(databases.Columns[0]) ?? "")));
+
+            List<string> names = [.. databases.Rows.Select(r => r.GetString(databases.Columns[0]) ?? "")];
+            snapshot.Databases.AddRange(FilterDatabases(cluster, names));
+            snapshot.ExperimentBranches.AddRange(names.Where(n => n.StartsWith(config.Experiments.BranchPrefix, StringComparison.Ordinal)));
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -110,24 +137,26 @@ public sealed class SnapshotCollector
         await ReadView(snapshot, Capabilities.NodeStats, "node stats", () => ReadNodeStats(node, snapshot, ct)).ConfigureAwait(false);
         await ReadView(snapshot, Capabilities.IndexUsage, "SHOW INDEX USAGE", () => ReadIndexUsage(node, snapshot, ct)).ConfigureAwait(false);
 
+        DropUnwatched(cluster, snapshot);
         return snapshot;
+    }
+
+    /// <summary>Drops every row of a database the configuration does not watch, from every view that has a database.</summary>
+    private void DropUnwatched(ClusterConfig cluster, NodeSnapshot snapshot)
+    {
+        snapshot.SlowQueries.RemoveAll(q => !config.Watches(cluster, q.Database));
+        snapshot.StatementStats.RemoveAll(s => !config.Watches(cluster, s.Database));
+        snapshot.RunningQueries.RemoveAll(q => !config.Watches(cluster, q.Database));
+        snapshot.OpenTransactions.RemoveAll(t => !config.Watches(cluster, t.Database));
+        snapshot.IndexUsage.RemoveAll(i => !config.Watches(cluster, i.Database));
     }
 
     /// <summary>
     /// Applies the include and exclude lists, and always drops the branches the agent's own
     /// experiments create: their counters describe an experiment, not the workload.
     /// </summary>
-    public IEnumerable<string> FilterDatabases(ClusterConfig cluster, IEnumerable<string> names)
-    {
-        HashSet<string> include = new(cluster.Databases, StringComparer.Ordinal);
-        HashSet<string> exclude = new(cluster.ExcludeDatabases, StringComparer.Ordinal);
-
-        return names.Where(n =>
-            n.Length > 0
-            && !n.StartsWith(config.Experiments.BranchPrefix, StringComparison.Ordinal)
-            && !exclude.Contains(n)
-            && (include.Count == 0 || include.Contains(n)));
-    }
+    public IEnumerable<string> FilterDatabases(ClusterConfig cluster, IEnumerable<string> names) =>
+        names.Where(n => n.Length > 0 && config.Watches(cluster, n));
 
     private static async Task ReadView(NodeSnapshot snapshot, Capabilities capability, string name, Func<Task> read)
     {
@@ -170,14 +199,22 @@ public sealed class SnapshotCollector
         SqlResult result = await node.QueryAsync(null, "SHOW VARIABLES", 0, ct).ConfigureAwait(false);
 
         foreach (SqlRow row in result.Rows)
+        {
+            string name = row.GetString("variable") ?? "";
+            bool secret = SecretSetting().IsMatch(name);
+
             snapshot.Variables.Add(new VariableRow(
-                row.GetString("variable") ?? "",
-                row.GetString("value"),
-                row.GetString("default"),
+                name,
+                secret ? Mask(row.GetString("value")) : row.GetString("value"),
+                secret ? Mask(row.GetString("default")) : row.GetString("default"),
                 row.GetString("source"),
                 row.GetString("mutability"),
                 row.GetString("scope")));
+        }
     }
+
+    /// <summary>An empty value stays empty, so "not set" still reads as not set.</summary>
+    private static string? Mask(string? value) => string.IsNullOrEmpty(value) ? value : Masked;
 
     private static async Task ReadSlowQueries(INodeClient node, NodeSnapshot snapshot, CancellationToken ct)
     {
@@ -322,7 +359,8 @@ public sealed class SnapshotCollector
             stats.Memory.ProcessWorkingSetBytes >= 0 ? stats.Memory.ProcessWorkingSetBytes : null,
             stats.Memory.HostAvailableBytes >= 0 ? stats.Memory.HostAvailableBytes : null,
             stats.Memory.HostTotalBytes > 0 ? stats.Memory.HostTotalBytes : null,
-            stats.Node.UptimeSeconds >= 0 ? stats.Node.UptimeSeconds : null);
+            stats.Node.UptimeSeconds >= 0 ? stats.Node.UptimeSeconds : null,
+            string.IsNullOrEmpty(stats.Node.Version) ? null : stats.Node.Version);
     }
 
     /// <summary>

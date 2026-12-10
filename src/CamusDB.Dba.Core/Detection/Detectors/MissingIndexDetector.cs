@@ -70,7 +70,7 @@ public sealed partial class MissingIndexDetector : IDetector
         {
             PlanEvidence plan = client is null
                 ? new PlanEvidence(null, [], [], "no live node client (offline run)")
-                : await ExplainAsync(client, candidate.Database, candidate.SampleSql, ct).ConfigureAwait(false);
+                : await ExplainAsync(client, candidate.Database, candidate.SampleSql, context.NowMs, ct).ConfigureAwait(false);
 
             result.Findings.Add(ToFinding(context, candidate, plan, haveStatementStats, from));
         }
@@ -201,7 +201,7 @@ public sealed partial class MissingIndexDetector : IDetector
         return $"SELECT * FROM {parsed.Text.Substring(target.Index, target.Length)} WHERE {parsed.Text[where.Index..end]}";
     }
 
-    private static async Task<PlanEvidence> ExplainAsync(INodeClient client, string database, string sql, CancellationToken ct)
+    private static async Task<PlanEvidence> ExplainAsync(INodeClient client, string database, string sql, long nowMs, CancellationToken ct)
     {
         string? probe = ProbeSelect(sql);
 
@@ -210,7 +210,9 @@ public sealed partial class MissingIndexDetector : IDetector
 
         try
         {
-            SqlResult rows = await client.QueryAsync(database, StatementGuard.RequireReadOnly("EXPLAIN " + probe), 200, ct).ConfigureAwait(false);
+            // The probe is cut from statement text that the cluster recorded, so it goes through every
+            // layer of the guard, the read-only transaction included.
+            SqlResult rows = await GuardedQuery.RunAsync(client, database, "EXPLAIN " + probe, 200, nowMs, ct).ConfigureAwait(false);
             ExplainPlan plan = ExplainPlan.From(rows);
             string rendered = string.Join("\n", plan.Nodes.Select(n => $"{n.Node}  {n.Detail}  est_rows={n.EstimatedRows?.ToString() ?? "-"}"));
 

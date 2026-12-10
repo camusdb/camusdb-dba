@@ -7,9 +7,11 @@
 
 using System.Diagnostics;
 using System.Text;
+using CamusDB.Dba.Core.Client;
 using CamusDB.Dba.Core.Config;
 using CamusDB.Dba.Core.Detection;
 using CamusDB.Dba.Core.History;
+using CamusDB.Dba.Core.Safety;
 
 namespace CamusDB.Dba.Core.Agent;
 
@@ -27,7 +29,15 @@ namespace CamusDB.Dba.Core.Agent;
 /// <see cref="AgentConfig.MinSeverity"/> that are open, and not diagnosed within
 /// <see cref="AgentConfig.CooldownMinutes"/>. All qualifying findings of one cluster go to one run,
 /// because they often share a cause (a stale table behind a missing-index finding and a latency
-/// regression) and one agent that sees all of them can say so.</para>
+/// regression) and one agent that sees all of them can say so. The collector also waits
+/// <see cref="AgentConfig.MinMinutesBetweenRuns"/> between two runs of a cluster.</para>
+///
+/// <para><b>What the agent receives.</b> The prompt names each finding by id, severity and
+/// detector, never by title: a title quotes cluster data, and the prompt is the one text the agent
+/// reads as its instructions. The agent's environment has no <c>CAMUS_DBA_*</c> variable except the
+/// cluster name and the path of the <see cref="AgentRunFile"/>, which holds the credentials for the
+/// MCP server. A run does not start when the working directory has no AGENTS.md: the agent would
+/// run without its rules.</para>
 /// </summary>
 public sealed class AgentLauncher
 {
@@ -37,15 +47,19 @@ public sealed class AgentLauncher
 
     private readonly TimeProvider time;
 
+    private readonly NodeCredentialSource? credentials;
+
     /// <summary>
     /// Keeps the arguments and does nothing else. A host that never starts a run reads no prompt file
     /// and needs no working directory.
     /// </summary>
-    public AgentLauncher(DbaConfig config, IFindingStore store, TimeProvider? time = null)
+    /// <param name="credentials">Where the credentials that the run file hands to the MCP server come from; null for the environment.</param>
+    public AgentLauncher(DbaConfig config, IFindingStore store, TimeProvider? time = null, NodeCredentialSource? credentials = null)
     {
         this.config = config;
         this.store = store;
         this.time = time ?? TimeProvider.System;
+        this.credentials = credentials;
     }
 
     private long NowMs => time.GetUtcNow().ToUnixTimeMilliseconds();
@@ -70,9 +84,12 @@ public sealed class AgentLauncher
             ? File.ReadAllText(templatePath)
             : "Diagnose the open findings {finding_ids} on cluster {cluster}. Follow AGENTS.md. Record one recommendation per finding with record_recommendation. Do not apply any change.";
 
+        // Ids, severities and detector names come from the agent's own code. The title quotes
+        // statement text and names from the cluster, so the agent reads it with get_finding, where
+        // it is tool output and not part of the instructions.
         StringBuilder list = new();
         foreach (StoredFinding f in findings)
-            list.AppendLine($"- {f.Id} [{f.Severity.ToString().ToLowerInvariant()}] {f.Title}");
+            list.AppendLine($"- {f.Id} [{f.Severity.ToString().ToLowerInvariant()}] detector {f.Detector}");
 
         return template
             .Replace("{cluster}", cluster, StringComparison.Ordinal)
@@ -81,12 +98,49 @@ public sealed class AgentLauncher
     }
 
     /// <summary>
-    /// The directory the agent runs in: <see cref="AgentConfig.WorkingDirectory"/>, or the current
-    /// directory. It must hold AGENTS.md, the prompts and the MCP configuration, so the collector is
-    /// normally started from the repository root.
+    /// The directory the agent runs in: <see cref="AgentConfig.WorkingDirectory"/>, or the directory
+    /// of the configuration file. Never the current directory: a run started elsewhere would load that
+    /// directory's MCP configuration and instructions. It must hold AGENTS.md, the prompts and the MCP
+    /// configuration.
     /// </summary>
-    public string WorkingDirectory() =>
-        DbaConfig.ResolvePath(config.Agent.WorkingDirectory ?? Environment.CurrentDirectory);
+    public string WorkingDirectory()
+    {
+        if (config.Agent.WorkingDirectory is { Length: > 0 } configured)
+            return DbaConfig.ResolvePath(configured);
+
+        if (config.SourcePath is not null && Path.GetDirectoryName(config.SourcePath) is { Length: > 0 } directory)
+            return directory;
+
+        throw new InvalidOperationException("Set agent.working_directory, or read the configuration from a file: the agent does not run in the current directory.");
+    }
+
+    /// <summary>
+    /// False when the collector started a run for <paramref name="cluster"/> less than
+    /// <see cref="AgentConfig.MinMinutesBetweenRuns"/> ago.
+    /// </summary>
+    public async Task<bool> RunAllowedNowAsync(string cluster, CancellationToken ct) =>
+        await store.LastAgentRunStartMsAsync(cluster, ct).ConfigureAwait(false) is not { } last
+        || NowMs - last >= config.Agent.MinMinutesBetweenRuns * 60_000L;
+
+    /// <summary>
+    /// The environment of the agent process: the collector's own, without any <c>CAMUS_DBA_*</c>
+    /// variable and without the credential variables the configuration names, plus the cluster name,
+    /// the run file and the configuration path.
+    /// </summary>
+    public static void PrepareEnvironment(IDictionary<string, string?> environment, DbaConfig config, string cluster, string runFile)
+    {
+        HashSet<string> credentials = new(config.Clusters.SelectMany(c => c.CredentialVariables().Select(v => v.Variable)), StringComparer.Ordinal);
+
+        foreach (string name in environment.Keys.ToList())
+            if (name.StartsWith(ClusterConfig.CredentialPrefix, StringComparison.OrdinalIgnoreCase) || credentials.Contains(name))
+                environment.Remove(name);
+
+        environment["CAMUS_DBA_CLUSTER"] = cluster;
+        environment[AgentRunFile.Variable] = runFile;
+
+        if (config.SourcePath is not null)
+            environment["CAMUS_DBA_CONFIG"] = config.SourcePath;
+    }
 
     /// <summary>
     /// Runs the agent once for <paramref name="findings"/> and waits for it, up to
@@ -99,36 +153,50 @@ public sealed class AgentLauncher
             return 0;
 
         long now = NowMs;
-        string prompt = BuildPrompt(cluster, findings);
-        string workdir = WorkingDirectory();
-        string promptFile = Path.Combine(Path.GetTempPath(), $"camusdb-dba-prompt-{Guid.NewGuid():N}.md");
-        await File.WriteAllTextAsync(promptFile, prompt, ct).ConfigureAwait(false);
-
-        ProcessStartInfo start = new(config.Agent.Command)
-        {
-            WorkingDirectory = workdir,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-            UseShellExecute = false,
-        };
-
-        foreach (string arg in config.Agent.Args)
-            start.ArgumentList.Add(arg
-                .Replace("{prompt}", prompt, StringComparison.Ordinal)
-                .Replace("{prompt_file}", promptFile, StringComparison.Ordinal)
-                .Replace("{workdir}", workdir, StringComparison.Ordinal));
-
-        start.Environment["CAMUS_DBA_CLUSTER"] = cluster;
-
         string commandLine = $"{config.Agent.Command} {string.Join(' ', config.Agent.Args)}";
         long runId = await store.StartAgentRunAsync(cluster, commandLine, findings.Select(f => f.Id), now, ct).ConfigureAwait(false);
         await store.MarkAgentRunAsync(findings.Select(f => f.Id), now, ct).ConfigureAwait(false);
 
         StringBuilder output = new();
+        DirectoryInfo? privateDirectory = null;
 
         try
         {
+            string workdir = WorkingDirectory();
+
+            if (!File.Exists(Path.Combine(workdir, "AGENTS.md")))
+                throw new InvalidOperationException($"{Path.Combine(workdir, "AGENTS.md")} does not exist. The agent would run without its rules, so the run did not start.");
+
+            string prompt = BuildPrompt(cluster, findings);
+
+            // The prompt and the credentials go to a directory only this user can open, and both
+            // files are 0600. The directory is deleted when the run ends.
+            privateDirectory = PrivateFiles.CreateTempDirectory("camusdb-dba-run-");
+            string promptFile = Path.Combine(privateDirectory.FullName, "prompt.md");
+            string runFile = Path.Combine(privateDirectory.FullName, "run.json");
+
+            PrivateFiles.Write(promptFile, prompt);
+            NodeCredentials login = await NodeCredentials.ResolveAsync(config.GetCluster(cluster), credentials, ct).ConfigureAwait(false);
+            new AgentRunFile(config.SourcePath, runId, cluster, login).Write(runFile);
+
+            ProcessStartInfo start = new(config.Agent.Command)
+            {
+                WorkingDirectory = workdir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = true,
+                UseShellExecute = false,
+            };
+
+            foreach (string arg in config.Agent.Args)
+                start.ArgumentList.Add(arg
+                    .Replace("{prompt}", prompt, StringComparison.Ordinal)
+                    .Replace("{prompt_file}", promptFile, StringComparison.Ordinal)
+                    .Replace("{run_file}", runFile, StringComparison.Ordinal)
+                    .Replace("{workdir}", workdir, StringComparison.Ordinal));
+
+            PrepareEnvironment(start.Environment, config, cluster, runFile);
+
             using Process process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start '{config.Agent.Command}'.");
             process.StandardInput.Close();
 
@@ -164,7 +232,17 @@ public sealed class AgentLauncher
         }
         finally
         {
-            File.Delete(promptFile);
+            if (privateDirectory is not null)
+            {
+                try
+                {
+                    privateDirectory.Delete(recursive: true);
+                }
+                catch (IOException)
+                {
+                    // Gone already, or a file is still open; the system temp cleanup removes it.
+                }
+            }
         }
     }
 

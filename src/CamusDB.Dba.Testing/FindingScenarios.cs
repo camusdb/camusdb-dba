@@ -134,7 +134,7 @@ public static class FindingScenarios
         Finding finding = Sample(d, "intended");
 
         await b.Findings.UpsertFindingAsync(finding, d.Minute(0), ct).ConfigureAwait(false);
-        True(await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Suppressed, "intended", ct).ConfigureAwait(false), "SetFindingStatusAsync is true for a known finding");
+        True(await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Suppressed, "intended", d.Minute(0), Actor.Operator, ct).ConfigureAwait(false), "SetFindingStatusAsync is true for a known finding");
         Equal(UpsertOutcome.Ignored, await b.Findings.UpsertFindingAsync(Sample(d, "intended", reading: 2), d.Minute(1), ct).ConfigureAwait(false), "A sighting of a suppressed finding is ignored");
         Equal(0, await b.Findings.MarkCleanRunsAsync(d.Cluster, Detector, NothingReported, 1, d.Minute(2), ct).ConfigureAwait(false), "A suppressed finding does not resolve");
 
@@ -151,7 +151,7 @@ public static class FindingScenarios
         Finding finding = Sample(d, "known");
 
         await b.Findings.UpsertFindingAsync(finding, d.Minute(0), ct).ConfigureAwait(false);
-        await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Acknowledged, "ticket 1", ct).ConfigureAwait(false);
+        await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Acknowledged, "ticket 1", d.Minute(0), Actor.Operator, ct).ConfigureAwait(false);
         Equal(UpsertOutcome.Updated, await b.Findings.UpsertFindingAsync(finding, d.Minute(1), ct).ConfigureAwait(false), "A sighting updates an acknowledged finding");
         Equal(FindingStatus.Acknowledged, (await Get(b, finding.Id, ct).ConfigureAwait(false)).Status, "A sighting keeps the status acknowledged");
         Equal(1, await b.Findings.MarkCleanRunsAsync(d.Cluster, Detector, NothingReported, 1, d.Minute(2), ct).ConfigureAwait(false), "An acknowledged finding resolves after the clean runs");
@@ -255,7 +255,7 @@ public static class FindingScenarios
             await b.Findings.UpsertFindingAsync(Sample(d, subject, severity), d.Minute(minute), ct).ConfigureAwait(false);
 
         await b.Findings.UpsertFindingAsync(Sample(other, "elsewhere", Severity.Critical), d.Minute(99), ct).ConfigureAwait(false);
-        await b.Findings.SetFindingStatusAsync(Sample(d, "critical-old").Id, FindingStatus.Acknowledged, null, ct).ConfigureAwait(false);
+        await b.Findings.SetFindingStatusAsync(Sample(d, "critical-old").Id, FindingStatus.Acknowledged, null, d.Minute(0), Actor.Operator, ct).ConfigureAwait(false);
 
         async Task Check(FindingStatus? status, Severity? min, int limit, string[] expected, string rule) =>
             Sequence(expected, (await b.Findings.ListFindingsAsync(d.Cluster, status, min, limit, ct).ConfigureAwait(false)).Select(f => f.Subject), rule);
@@ -276,12 +276,12 @@ public static class FindingScenarios
         using DbaBackends b = await open(ct).ConfigureAwait(false);
         Finding finding = Sample(d, "noted");
 
-        Equal(false, await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Acknowledged, "x", ct).ConfigureAwait(false), "SetFindingStatusAsync is false for an unknown finding");
+        Equal(false, await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Acknowledged, "x", d.Minute(0), Actor.Operator, ct).ConfigureAwait(false), "SetFindingStatusAsync is false for an unknown finding");
         Equal(null, await b.Findings.GetFindingAsync(finding.Id, ct).ConfigureAwait(false), "SetFindingStatusAsync does not make a finding");
 
         await b.Findings.UpsertFindingAsync(finding, d.Minute(0), ct).ConfigureAwait(false);
-        await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Acknowledged, "ticket 1", ct).ConfigureAwait(false);
-        await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Open, null, ct).ConfigureAwait(false);
+        await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Acknowledged, "ticket 1", d.Minute(0), Actor.Operator, ct).ConfigureAwait(false);
+        await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Open, null, d.Minute(1), Actor.Operator, ct).ConfigureAwait(false);
 
         StoredFinding stored = await Get(b, finding.Id, ct).ConfigureAwait(false);
         Equal((FindingStatus.Open, (string?)"ticket 1"), (stored.Status, stored.Note), "A status change without a note keeps the old note");
@@ -297,7 +297,7 @@ public static class FindingScenarios
         RecommendedAction[] actions = [new("Create the index", "CREATE INDEX ix ON t (a)", "DROP INDEX ix ON t"), new("Tell the owner", null, null)];
 
         Task<long> Add(string findingId, int minute) =>
-            b.Findings.AddRecommendationAsync(findingId, "claude-code", "summary", "diagnosis", actions, "evidence", "risk", "verification", "high", d.Minute(minute), ct);
+            b.Findings.AddRecommendationAsync(findingId, "claude-code", "summary", "diagnosis", actions, "evidence", "risk", "verification", "high", d.Minute(minute), Actor.InteractiveSession, ct);
 
         await Throws<ArgumentException>(() => Add(finding.Id, 0), "A recommendation for an unknown finding is refused").ConfigureAwait(false);
 
@@ -316,6 +316,7 @@ public static class FindingScenarios
             (stored[0].FindingId, stored[0].CreatedMs, stored[0].Author, stored[0].Summary, stored[0].Diagnosis, stored[0].Evidence, stored[0].Risk),
             "A recommendation comes back with each field");
         Equal(("verification", "high", "proposed"), (stored[0].Verification, stored[0].Confidence, stored[0].Status), "A new recommendation is proposed");
+        Equal(("interactive session", (long?)null), (stored[0].RecordedBy, stored[0].AgentRunId), "A recommendation comes back with the actor that recorded it");
 
         Sequence([elsewhere, newer], (await b.Findings.ListRecommendationsAsync(null, d.Cluster, 2, ct).ConfigureAwait(false)).Select(r => r.Id), "The cluster filters the list, and the limit keeps the newest");
 
@@ -345,5 +346,65 @@ public static class FindingScenarios
 
         await b.Findings.UpsertFindingAsync(handed, d.Minute(5), ct).ConfigureAwait(false);
         Equal(d.Minute(1), (await Get(b, handed.Id, ct).ConfigureAwait(false)).LastAgentRunMs, "A sighting keeps the time of the last agent run");
+    }
+
+    /// <summary>
+    /// Each status change is kept with who made it, so an operator can see who silenced a finding. The
+    /// change keeps its own note, also when the finding keeps the older one.
+    /// </summary>
+    public static async Task StatusChangesAreLogged(StoreFactory open, CancellationToken ct = default)
+    {
+        ScenarioData d = new();
+        using DbaBackends b = await open(ct).ConfigureAwait(false);
+        Finding finding = Sample(d, "logged");
+
+        await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Acknowledged, "x", d.Minute(0), Actor.Operator, ct).ConfigureAwait(false);
+        Equal(0, (await b.Findings.FindingEventsAsync(finding.Id, ct).ConfigureAwait(false)).Count, "A status change of an unknown finding is not logged");
+
+        await b.Findings.UpsertFindingAsync(finding, d.Minute(0), ct).ConfigureAwait(false);
+        await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Acknowledged, "ticket 1", d.Minute(1), Actor.AgentRun(7), ct).ConfigureAwait(false);
+        await b.Findings.SetFindingStatusAsync(finding.Id, FindingStatus.Suppressed, null, d.Minute(2), Actor.Operator, ct).ConfigureAwait(false);
+
+        IReadOnlyList<FindingEvent> events = await b.Findings.FindingEventsAsync(finding.Id, ct).ConfigureAwait(false);
+        Sequence(
+            [
+                new FindingEvent(finding.Id, d.Minute(1), "agent run 7", 7, "open", "acknowledged", "ticket 1"),
+                new FindingEvent(finding.Id, d.Minute(2), "operator", null, "acknowledged", "suppressed", null),
+            ],
+            events,
+            "Each change comes back oldest first, with its time, its actor, its run, both statuses and its own note");
+        Equal(0, (await b.Findings.FindingEventsAsync(Sample(d, "other").Id, ct).ConfigureAwait(false)).Count, "The log of a finding has only its own changes");
+    }
+
+    /// <summary>A recommendation of a headless agent run names the run.</summary>
+    public static async Task RecommendationsNameTheAgentRun(StoreFactory open, CancellationToken ct = default)
+    {
+        ScenarioData d = new();
+        using DbaBackends b = await open(ct).ConfigureAwait(false);
+        Finding finding = Sample(d, "run");
+
+        await b.Findings.UpsertFindingAsync(finding, d.Minute(0), ct).ConfigureAwait(false);
+        await b.Findings.AddRecommendationAsync(
+            finding.Id, "codex", "summary", "diagnosis", [new("Tell the owner", null, null)], "evidence", "risk", "verification", "low", d.Minute(1), Actor.AgentRun(12), ct).ConfigureAwait(false);
+
+        Recommendation stored = (await b.Findings.ListRecommendationsAsync(finding.Id, ct: ct).ConfigureAwait(false)).Single();
+        Equal(("agent run 12", (long?)12, "codex"), (stored.RecordedBy, stored.AgentRunId, stored.Author), "The store records the actor apart from the author that the agent gives");
+    }
+
+    /// <summary>The start of the newest agent run of a cluster, for the shortest time between two runs.</summary>
+    public static async Task TheLastAgentRunStartComesBack(StoreFactory open, CancellationToken ct = default)
+    {
+        ScenarioData d = new();
+        ScenarioData other = new();
+        using DbaBackends b = await open(ct).ConfigureAwait(false);
+
+        Equal(null, await b.Findings.LastAgentRunStartMsAsync(d.Cluster, ct).ConfigureAwait(false), "A cluster without an agent run has no last run");
+
+        long first = await b.Findings.StartAgentRunAsync(d.Cluster, "claude -p", [], d.Minute(1), ct).ConfigureAwait(false);
+        await b.Findings.FinishAgentRunAsync(first, 0, "done", d.Minute(2), ct).ConfigureAwait(false);
+        await b.Findings.StartAgentRunAsync(d.Cluster, "claude -p", [], d.Minute(4), ct).ConfigureAwait(false);
+        await b.Findings.StartAgentRunAsync(other.Cluster, "claude -p", [], d.Minute(9), ct).ConfigureAwait(false);
+
+        Equal(d.Minute(4), await b.Findings.LastAgentRunStartMsAsync(d.Cluster, ct).ConfigureAwait(false), "The last run is the newest start of the cluster, finished or not");
     }
 }

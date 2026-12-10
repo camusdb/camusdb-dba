@@ -92,6 +92,9 @@ public sealed record NodeStatus(
 
     /// <summary>The partitions as this node sees them. Only the newest snapshot has them.</summary>
     public IReadOnlyList<PartitionRow> Partitions { get; init; } = [];
+
+    /// <summary>Databases named with the experiment branch prefix that the node lists.</summary>
+    public IReadOnlyList<string> ExperimentBranches { get; init; } = [];
 }
 
 /// <summary>The newest value of one setting on one node.</summary>

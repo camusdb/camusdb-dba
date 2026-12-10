@@ -41,8 +41,9 @@ CamusDB nodes ──SHOW … every minute──▶ collector ──▶ SQLite hi
   application can keep the history in its own database without a change to them.
 - **Detectors.** Deterministic rules with thresholds that you can configure. A finding has a
   stable id, evidence with windows, and suggested next steps. It resolves after three clean runs.
-- **Agent.** Claude Code or Codex reads `AGENTS.md`, investigates through the MCP tools, and calls
-  `record_recommendation`. No tool writes to a production database.
+- **Agent.** Claude Code (through `CLAUDE.md`, which imports it) or Codex reads `AGENTS.md`,
+  investigates through the MCP tools, and calls `record_recommendation`. No tool writes to a
+  production database.
 - **What-if experiments** (opt-in). `whatif_index` branches the database with
   `CREATE DATABASE … BRANCH FROM`, builds the candidate index on the branch, compares
   `EXPLAIN (ANALYZE)` before and after, and drops the branch.
@@ -54,10 +55,26 @@ dotnet build CamusDB.Dba.slnx
 dotnet publish src/CamusDB.Dba -c Release -o .local/bin
 
 cp examples/camusdb-dba.example.json camusdb-dba.json     # edit the clusters
+export CAMUS_DBA_CONFIG="$PWD/camusdb-dba.json"
 .local/bin/camusdb-dba collect --once                       # one snapshot + detection
 .local/bin/camusdb-dba findings
 .local/bin/camusdb-dba report --out report.md
 ```
+
+### Which configuration file is read
+
+1. The file that `--config` names.
+2. Else the file that `$CAMUS_DBA_CONFIG` names.
+3. Else `camusdb-dba.json` next to the binary.
+
+A file that `--config` or `$CAMUS_DBA_CONFIG` names must exist. A `camusdb-dba.json` in the
+current directory is read only when one of them names it, because the file chooses the endpoints
+that receive the credentials and the command that `collect --agent` runs. With no file, the agent
+watches one unauthenticated cluster at `http://localhost:5095` and prints a warning.
+
+At startup every command prints to stderr the configuration path, the endpoints of each cluster,
+and the names (never the values) of the credential variables. It also warns about plain HTTP to
+another host and about a credential variable that is not set.
 
 Run continuously with `camusdb-dba collect`, or as a macOS service with
 `examples/co.camusdb.dba.plist`.
@@ -67,8 +84,11 @@ each update of this repository, stop the collector and the sessions that use the
 the `dotnet publish` command again. A history file from an older version gets its new columns when
 the new version opens it.
 
-The agent is tested against CamusDB 0.20.0. An older server works too: a view that it does not have
-becomes an `observability` finding, and the checks that need the view do not run.
+The agent is tested against CamusDB 0.20.0. The live tools (`explain_query`,
+`run_diagnostic_query`, `whatif_index`) and the live `EXPLAIN` of the `missing_index` detector need
+CamusDB **0.18.5 or later**, and they refuse an older node. The collector works with an older
+server too: a view that the server does not have becomes an `observability` finding, and the
+checks that need the view do not run.
 
 Turn on the views that the detectors need on each node:
 
@@ -89,7 +109,10 @@ and another account sees only its own rows in `SHOW QUERIES` and `SHOW TRANSACTI
 
 To run it headless from the collector, set `"agent": { "enabled": true }` and start
 `camusdb-dba collect --agent`. New `warning` and `critical` findings start one run per cluster,
-with a cooldown.
+with a cooldown per finding (`agent.cooldown_minutes`) and at least
+`agent.min_minutes_between_runs` between two runs of one cluster. A run does not start when the
+working directory has no `AGENTS.md`. The working directory is `agent.working_directory`, or else
+the directory of the configuration file; it is never the current directory.
 
 ## Using it with Codex
 
@@ -99,8 +122,25 @@ Register the server (see `examples/codex-config.toml`):
 codex mcp add camusdb-dba -- "$PWD/scripts/mcp.sh"
 ```
 
-Codex reads `AGENTS.md`. For headless runs, set `"command": "codex"` and `"args": ["exec", "{prompt}"]`
-in the agent configuration.
+Codex reads `AGENTS.md`. For headless runs, use this agent configuration. It runs Codex in a
+read-only sandbox, without your user configuration (so no other MCP server or hook runs), and it
+passes the run file to the MCP server explicitly, because Codex does not pass the collector's
+environment to an MCP server:
+
+```json
+"agent": {
+  "enabled": true,
+  "command": "codex",
+  "args": [
+    "exec", "--sandbox", "read-only", "--ignore-user-config", "--ephemeral",
+    "-c", "mcp_servers.camusdb-dba.command=\"{workdir}/scripts/mcp.sh\"",
+    "-c", "mcp_servers.camusdb-dba.env={CAMUS_DBA_RUN_FILE=\"{run_file}\"}",
+    "-c", "mcp_servers.camusdb-dba.startup_timeout_sec=120",
+    "-c", "mcp_servers.camusdb-dba.tool_timeout_sec=600",
+    "{prompt}"
+  ]
+}
+```
 
 ## Using it inside an application
 
@@ -121,33 +161,100 @@ agent runtime. It needs no configuration file and no MCP server. See
 | `index_usage` | history | Index reads and writes over a window, with observation coverage |
 | `settings`, `engine_metrics` | history | Settings with drift, and engine counters over a window |
 | `explain_query` | live, read-only | Plain `EXPLAIN` and candidate indexes. Refuses a `@placeholder`, because its plan misleads |
-| `run_diagnostic_query` | live, read-only | One `SELECT`/`SHOW`/`DESCRIBE`/`EXPLAIN`, through the statement guard. No `SELECT` when `diagnostics.allow_select` is `false` |
-| `whatif_index` | branch, opt-in | Measured before and after for a candidate index |
-| `collect_now` | live, read-only | A fresh snapshot and detection pass |
-| `record_recommendation`, `list_recommendations`, `update_finding_status` | agent store | The agent's output |
+| `run_diagnostic_query` | live, read-only | One `SELECT`/`SHOW`/`DESCRIBE`/`EXPLAIN`, through the statement guard, with a `LIMIT` added. No `SELECT` when `diagnostics.allow_select` is `false` |
+| `whatif_index` | branch, opt-in, destructive | Measured before and after for a candidate index; creates and drops a branch database |
+| `collect_now` | live, read-only | A fresh snapshot and detection pass. Resolves no finding; waits `collect_interval_seconds` between snapshots |
+| `record_recommendation`, `list_recommendations`, `update_finding_status` | agent store | The agent's output, with the run that recorded it |
+
+The history tools that return statement text (`top_statements`, `slow_queries`, `get_finding`,
+`cluster_overview`) and `run_diagnostic_query` return it normalized: each literal is `?`. The
+option `include_raw_sql` returns the text as the application sent it, cut to 2000 characters.
 
 ## Safety
 
-- The collector sends only `SHOW` statements. Live tools pass a guard that refuses writes, more
-  than one statement, `nextval`/`setval`, `FOR UPDATE`/`FOR SHARE`, and `EXPLAIN (ANALYZE)`. The guard
-  reads literals and comments with the rules of the CamusDB lexer, so a write cannot hide in
-  `E'…'`, `"…"` or `$$…$$`.
+### Statements
+
+- The collector sends only `SHOW` statements, all of them written in this repository.
+- A statement that the agent writes, or that comes from the cluster (the sample statement that
+  the `missing_index` detector explains), passes three layers:
+  1. A guard refuses writes, more than one statement, `nextval`/`setval`, `FOR UPDATE`/`FOR SHARE`,
+     and `EXPLAIN (ANALYZE)`. The guard reads literals and comments with the rules of the CamusDB
+     lexer, so a write cannot hide in `E'…'`, `"…"` or `$$…$$`. It also refuses text that the two
+     lexers can read differently: a character outside a literal that is not printable ASCII, a
+     control character in a quoted literal, and `E'` after a digit, `@` or `~`.
+  2. A node older than CamusDB 0.18.5 is refused.
+  3. Every statement except a plain `SHOW` or `DESCRIBE` runs in a transaction that the client
+     declares read-only. The server then refuses a write, DDL, `nextval` and `setval` that the
+     guard missed, with the error `CADB0849`.
+- One MCP server sends one live statement at a time, and at most `live_statements_per_minute`
+  (default 30) per minute.
 - A tool result goes to the model provider. Set `diagnostics.allow_select` to `false` when application rows must not
   go there. The live tools then accept only `SHOW`, `DESCRIBE` and plain `EXPLAIN`. They also refuse an `EXPLAIN` with
   a nested query, because the plan shows the value of that query. Some column values still pass, for example
   the lowest and the highest value in `SHOW STATISTICS`.
 - The agent never runs `KILL TRANSACTION` or `CANCEL QUERY`. It recommends them to the operator.
 - `whatif_index` is off until `experiments.allow_branch_experiments` is true. It accepts only a
-  query and `CREATE INDEX` / `ALTER TABLE … ADD INDEX`, refuses tables above
-  `experiments.max_table_rows`, and always drops its branch.
-- Credentials come from environment variables that the configuration names. They are never in
-  the file.
+  query and one `CREATE INDEX` / `ALTER TABLE … ADD INDEX` action per statement, refuses tables
+  above `experiments.max_table_rows`, and drops its branch when it ends. A hard stop of the MCP
+  server can leave the branch; the `observability` detector reports a branch older than one hour.
+
+### Databases
+
+`databases`, `exclude_databases` and the branch prefix apply everywhere. The collector drops the
+rows of every other database from every view before it stores them. The MCP tools refuse such a
+database as an argument, and drop its rows from live results.
+
+### The headless agent
+
+- The prompt names each finding by id, severity and detector only. Titles quote cluster data.
+- In a headless run the agent cannot suppress a finding: `camusdb-dba set-status` does that, as
+  the operator.
+- Each status change (`finding_events`) and each recommendation records when it was made and by
+  which run.
+- The report escapes all text that it did not write, puts each SQL action in a fence that the SQL
+  cannot close, labels each recommendation as written by the coding agent, and marks SQL that
+  drops, grants, changes rows or a setting, or does more than one thing.
+
+### Credentials
+
+- Credentials come from environment variables that the configuration names, or from the
+  `NodeCredentialSource` of a host application. They are never in the file. Each variable name
+  must start with `CAMUS_DBA_`, so a configuration from someone else cannot send another secret
+  of your environment to its endpoints.
+- A headless run gets no credential in its environment: the collector removes every `CAMUS_DBA_*`
+  variable from it. The collector writes the credentials of the one cluster under diagnosis to a
+  run file (mode `0600`, in a directory of mode `0700`), and deletes it when the run ends. The MCP
+  server reads the file that `CAMUS_DBA_RUN_FILE` names.
+- **Limit.** The coding agent runs as your user, so it can still read the run file while the run
+  lasts. The full fix is an MCP server that the collector hosts over HTTP on loopback, so that no
+  process the agent starts holds a credential. That is not done yet.
+
+## Data flow and retention
+
+What leaves your network: the coding agent sends every tool result to its model provider
+(Anthropic for Claude Code, OpenAI for Codex). Tool results contain:
+
+- statement text, normalized unless a call asks for raw text;
+- table, index and database names, settings (secret settings are masked), and server error text;
+- user names and client addresses of open transactions;
+- the rows that `run_diagnostic_query` reads, unless `diagnostics.allow_select` is `false`.
+
+What stays on the host: the history file (`store_path`, default `~/.camusdb-dba/history.db`). Its
+directory has mode `0700` and the file has mode `0600`. It holds the slow-log and statement text
+as the server reports it, with literal values. The collector deletes, at most once per hour, what
+is older than `retention_days`: snapshots, slow-log entries, table statistics, setting changes, agent runs,
+statement shapes not seen since, and the settings of nodes not seen since. A finding that resolved
+(or is suppressed and was not seen) before the cutoff keeps its title and recommendations, but its
+evidence is cleared. An open finding keeps its evidence. `secure_delete` overwrites deleted rows
+in the file.
 
 ## Tests
 
 ```sh
 dotnet test tests/CamusDB.Dba.Tests
 ```
+
+To leave out the live test: `--filter "FullyQualifiedName!~LiveCycleAgainstALocalNode"`.
 
 The live test runs one real cycle against `CAMUS_DBA_TEST_ENDPOINT` (default
 `http://localhost:5095`). It skips when no node answers.

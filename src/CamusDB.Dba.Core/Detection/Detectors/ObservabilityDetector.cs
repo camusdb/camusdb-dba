@@ -5,6 +5,7 @@
  * file that was distributed with this source code.
  */
 
+using System.Globalization;
 using CamusDB.Dba.Core.Collection;
 using CamusDB.Dba.Core.History;
 
@@ -12,8 +13,8 @@ namespace CamusDB.Dba.Core.Detection.Detectors;
 
 /// <summary>
 /// Reports what keeps the agent from seeing the cluster: a node it cannot reach, a view a node
-/// rejects, a diagnostic that is switched off, and a slow query log that overwrites entries
-/// faster than the collector reads them.
+/// rejects, a diagnostic that is switched off, a slow query log that overwrites entries faster
+/// than the collector reads them, and an experiment branch that its experiment did not drop.
 ///
 /// <para>These come first because every other detector is only as good as its input. A silent
 /// gap is worse than a reported one: with <c>statement_stats_enabled</c> off, "no missing index
@@ -91,6 +92,7 @@ public sealed class ObservabilityDetector : IDetector
 
         await AddDisabledDiagnosticsAsync(context, result, ct).ConfigureAwait(false);
         await AddSlowLogLossAsync(context, result, ct).ConfigureAwait(false);
+        AddLeftoverBranches(context, result);
         await AddStatementStatsOverflowAsync(context, result, ct).ConfigureAwait(false);
 
         return result;
@@ -208,5 +210,63 @@ public sealed class ObservabilityDetector : IDetector
                 ],
             });
         }
+    }
+
+    /// <summary>A branch older than this is not the branch of an experiment that is still running.</summary>
+    public const int LeftoverBranchMinutes = 60;
+
+    /// <summary>
+    /// Reports an experiment branch that is still on the cluster an hour after its experiment
+    /// started. <c>whatif_index</c> drops its branch when it ends, also after an error, but a hard
+    /// kill of the MCP server leaves it there. The collector never reads such a database, so without
+    /// this report nobody would see it. The agent does not drop it itself: the collector sends only
+    /// SHOW statements, so the drop is an action for the operator.
+    /// </summary>
+    private static void AddLeftoverBranches(DetectionContext context, DetectorResult result)
+    {
+        foreach (string branch in context.ReachableNodes.SelectMany(n => n.ExperimentBranches).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            long? createdMs = BranchCreatedMs(branch);
+
+            if (createdMs is { } created && context.NowMs - created < LeftoverBranchMinutes * 60_000L)
+                continue;
+
+            result.Findings.Add(new Finding
+            {
+                Cluster = context.Cluster.Name,
+                Detector = "observability",
+                Category = "observability",
+                Subject = $"leftover_branch:{branch}",
+                Severity = Severity.Warning,
+                Title = $"Experiment branch {branch} was not dropped",
+                Summary = "A what-if experiment creates this copy-on-write branch and drops it when it ends. It is still on the cluster, so the experiment's process stopped before the drop. The branch keeps the index it built, and its storage, until someone drops it.",
+                Evidence = DetectionContext.Evidence(new
+                {
+                    branch,
+                    created_at = createdMs is { } ms ? DetectionContext.Iso(ms) : null,
+                    nodes = context.ReachableNodes.Where(n => n.ExperimentBranches.Contains(branch)).Select(n => n.Node),
+                }),
+                NextSteps =
+                [
+                    "Confirm that no whatif_index experiment runs now.",
+                    $"Recommend DROP DATABASE `{branch}` to the operator. Do not run it: the agent never changes the cluster.",
+                ],
+            });
+        }
+    }
+
+    /// <summary>The time in a branch name that <c>BranchExperiment</c> generated (<c>prefix + yyyyMMddHHmmss + _ + 6 hex</c>).</summary>
+    public static long? BranchCreatedMs(string branch)
+    {
+        int underscore = branch.LastIndexOf('_');
+
+        if (underscore < 14)
+            return null;
+
+        string stamp = branch.Substring(underscore - 14, 14);
+
+        return DateTime.TryParseExact(stamp, "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime created)
+            ? new DateTimeOffset(created, TimeSpan.Zero).ToUnixTimeMilliseconds()
+            : null;
     }
 }

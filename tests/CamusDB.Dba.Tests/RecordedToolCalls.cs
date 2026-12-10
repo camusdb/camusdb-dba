@@ -92,7 +92,8 @@ internal sealed partial class RecordedToolCalls(DbaTools tools, Action<TimeSpan>
         await Call("explain_query", "unknown node", t => t.ExplainQuery("shop", "SELECT 1", node: "n9"));
 
         await Call("run_diagnostic_query", "show", t => t.RunDiagnosticQuery("SHOW INDEXES FROM orders", "shop"));
-        await Call("run_diagnostic_query", "select", t => t.RunDiagnosticQuery("SELECT 1", node: "n2", max_rows: 5));
+        await Call("run_diagnostic_query", "select", t => t.RunDiagnosticQuery("SELECT 1", "shop", node: "n2", max_rows: 5));
+        await Call("run_diagnostic_query", "select without a database", t => t.RunDiagnosticQuery("SELECT 1", node: "n2"));
         await Call("run_diagnostic_query", "write", t => t.RunDiagnosticQuery("DROP TABLE orders", "shop"));
         await Call("run_diagnostic_query", "two statements", t => t.RunDiagnosticQuery("SHOW TABLES; DROP TABLE orders", "shop"));
         await Call("run_diagnostic_query", "node down", t => t.RunDiagnosticQuery("SHOW TABLES", node: "n3"));
@@ -123,6 +124,9 @@ internal sealed partial class RecordedToolCalls(DbaTools tools, Action<TimeSpan>
         await Call("collect_now", "defaults", t => t.CollectNow());
         advance(TimeSpan.FromMinutes(1));
         await Call("collect_now", "with table statistics", t => t.CollectNow("test", true));
+        await Call("collect_now", "again at once", t => t.CollectNow());
+        advance(TimeSpan.FromMinutes(10));
+        await Call("collect_now", "with table statistics, ten minutes later", t => t.CollectNow("test", true));
         await Call("cluster_overview", "after collect_now", t => t.ClusterOverview());
 
         return results.ToDictionary(r => r.Key, r => r.Value.ToString());

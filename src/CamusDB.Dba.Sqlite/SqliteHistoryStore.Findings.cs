@@ -137,16 +137,29 @@ public sealed partial class SqliteHistoryStore
         }, ct);
 
     /// <inheritdoc/>
-    public Task<bool> SetFindingStatusAsync(string id, FindingStatus status, string? note, CancellationToken ct = default) =>
-        Complete(() =>
+    public Task<bool> SetFindingStatusAsync(string id, FindingStatus status, string? note, long nowMs, Actor actor, CancellationToken ct = default) =>
+        Complete(() => InTransaction(() =>
         {
-            if (GetFinding(id) is null)
+            StoredFinding? finding = GetFinding(id);
+
+            if (finding is null)
                 return false;
 
+            string newStatus = status.ToString().ToLowerInvariant();
+
             Execute("UPDATE findings SET status = $s, note = COALESCE($n, note) WHERE id = $id",
-                ("$id", id), ("$s", status.ToString().ToLowerInvariant()), ("$n", note));
+                ("$id", id), ("$s", newStatus), ("$n", note));
+            Execute("INSERT INTO finding_events (finding_id, at_ms, actor, agent_run_id, old_status, new_status, note) VALUES ($id, $t, $a, $r, $o, $s, $n)",
+                ("$id", id), ("$t", nowMs), ("$a", actor.ToString()), ("$r", actor.AgentRunId), ("$o", finding.Status.ToString().ToLowerInvariant()),
+                ("$s", newStatus), ("$n", note));
             return true;
-        }, ct);
+        }), ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<FindingEvent>> FindingEventsAsync(string findingId, CancellationToken ct = default) =>
+        QueryAsync("SELECT finding_id, at_ms, actor, agent_run_id, old_status, new_status, note FROM finding_events WHERE finding_id = $id ORDER BY at_ms, rowid",
+            r => new FindingEvent(r.GetString(0), r.GetInt64(1), r.GetString(2), NullableLong(r, 3), NullableString(r, 4), r.GetString(5), NullableString(r, 6)),
+            ct, ("$id", findingId));
 
     /// <inheritdoc/>
     public Task MarkAgentRunAsync(IEnumerable<string> findingIds, long nowMs, CancellationToken ct = default) =>
@@ -168,6 +181,7 @@ public sealed partial class SqliteHistoryStore
         string verification,
         string confidence,
         long nowMs,
+        Actor actor,
         CancellationToken ct = default) =>
         Complete(() =>
         {
@@ -175,25 +189,27 @@ public sealed partial class SqliteHistoryStore
                 throw new ArgumentException($"No finding with id '{findingId}'.");
 
             return Query("""
-                INSERT INTO recommendations (finding_id, created_ms, author, summary, diagnosis, actions, evidence, risk, verification, confidence, status)
-                VALUES ($f, $t, $a, $s, $d, $ac, $e, $r, $v, $c, 'proposed') RETURNING id
+                INSERT INTO recommendations (finding_id, created_ms, author, summary, diagnosis, actions, evidence, risk, verification, confidence, status, recorded_by, agent_run_id)
+                VALUES ($f, $t, $a, $s, $d, $ac, $e, $r, $v, $c, 'proposed', $by, $run) RETURNING id
                 """, r => r.GetInt64(0),
                 ("$f", findingId), ("$t", nowMs), ("$a", author), ("$s", summary), ("$d", diagnosis),
                 ("$ac", JsonSerializer.Serialize(actions, DbaConfig.JsonOptions)), ("$e", evidence), ("$r", risk), ("$v", verification),
-                ("$c", confidence))[0];
+                ("$c", confidence), ("$by", actor.ToString()), ("$run", actor.AgentRunId))[0];
         }, ct);
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<Recommendation>> ListRecommendationsAsync(string? findingId, string? cluster = null, int limit = 100, CancellationToken ct = default) =>
         QueryAsync("""
-            SELECT r.id, r.finding_id, r.created_ms, r.author, r.summary, r.diagnosis, r.actions, r.evidence, r.risk, r.verification, r.confidence, r.status
+            SELECT r.id, r.finding_id, r.created_ms, r.author, r.summary, r.diagnosis, r.actions, r.evidence, r.risk, r.verification, r.confidence, r.status,
+                   r.recorded_by, r.agent_run_id
             FROM recommendations r JOIN findings f ON f.id = r.finding_id
             WHERE ($f IS NULL OR r.finding_id = $f) AND ($c IS NULL OR f.cluster = $c)
             ORDER BY r.created_ms DESC LIMIT $l
             """, r => new Recommendation(
                 r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
                 JsonSerializer.Deserialize<List<RecommendedAction>>(r.GetString(6), DbaConfig.JsonOptions) ?? [],
-                r.GetString(7), r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11)),
+                r.GetString(7), r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11),
+                NullableString(r, 12) ?? Recommendation.UnknownRecorder, NullableLong(r, 13)),
             ct, ("$f", findingId), ("$c", cluster), ("$l", limit));
 
     /// <inheritdoc/>
@@ -211,6 +227,10 @@ public sealed partial class SqliteHistoryStore
     public Task<long> StartAgentRunAsync(string cluster, string command, IEnumerable<string> findingIds, long nowMs, CancellationToken ct = default) =>
         Complete(() => Query("INSERT INTO agent_runs (cluster, started_ms, command, finding_ids) VALUES ($c, $t, $cmd, $f) RETURNING id",
             r => r.GetInt64(0), ("$c", cluster), ("$t", nowMs), ("$cmd", command), ("$f", JsonSerializer.Serialize(findingIds)))[0], ct);
+
+    /// <inheritdoc/>
+    public Task<long?> LastAgentRunStartMsAsync(string cluster, CancellationToken ct = default) =>
+        Complete(() => Scalar<long?>("SELECT MAX(started_ms) FROM agent_runs WHERE cluster = $c", ("$c", cluster)), ct);
 
     /// <inheritdoc/>
     public Task FinishAgentRunAsync(long id, int exitCode, string output, long nowMs, CancellationToken ct = default) =>

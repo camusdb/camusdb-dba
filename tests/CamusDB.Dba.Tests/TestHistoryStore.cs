@@ -243,7 +243,7 @@ public class TestHistoryStore
 
         Assert.That(await h.Store.UpsertFindingAsync(finding, 6), Is.EqualTo(UpsertOutcome.Reopened));
 
-        await h.Store.SetFindingStatusAsync(finding.Id, FindingStatus.Suppressed, "intended");
+        await h.Store.SetFindingStatusAsync(finding.Id, FindingStatus.Suppressed, "intended", 6, Actor.Operator);
         Assert.That(await h.Store.UpsertFindingAsync(finding, 7), Is.EqualTo(UpsertOutcome.Ignored));
         Assert.That((await h.Store.GetFindingAsync(finding.Id))!.Status, Is.EqualTo(FindingStatus.Suppressed));
     }
@@ -256,13 +256,13 @@ public class TestHistoryStore
         await h.Store.UpsertFindingAsync(finding, 1);
 
         long id = await h.Store.AddRecommendationAsync(finding.Id, "claude-code", "Add an index", "Full scan", [new RecommendedAction("Create it", "CREATE INDEX ix ON t (a)", "DROP INDEX ix")],
-            "rows_read 2M per call", "backfill load", "rows_read drops", "high", 10);
+            "rows_read 2M per call", "backfill load", "rows_read drops", "high", 10, Actor.InteractiveSession);
 
         Recommendation r = (await h.Store.ListRecommendationsAsync(finding.Id)).Single();
         Assert.That(r.Id, Is.EqualTo(id));
         Assert.That(r.Actions.Single().Sql, Is.EqualTo("CREATE INDEX ix ON t (a)"));
         Assert.That(r.Status, Is.EqualTo("proposed"));
 
-        Assert.ThrowsAsync<ArgumentException>(async () => await h.Store.AddRecommendationAsync("missing", "a", "s", "d", [], "e", "r", "v", "low", 1));
+        Assert.ThrowsAsync<ArgumentException>(async () => await h.Store.AddRecommendationAsync("missing", "a", "s", "d", [], "e", "r", "v", "low", 1, Actor.Operator));
     }
 }

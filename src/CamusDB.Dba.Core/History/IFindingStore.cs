@@ -22,7 +22,8 @@ namespace CamusDB.Dba.Core.History;
 /// <c>collect_now</c> in another. An implementation must make <see cref="UpsertFindingAsync"/> and
 /// <see cref="MarkCleanRunsAsync"/> atomic. Exactly one of two runs opens a new finding, and the other
 /// one updates it. Each clean run adds one to the count, and exactly one run resolves the finding.
-/// The package <c>CamusDB.Dba.Testing</c> has scenarios for both.</para>
+/// Only the collector counts clean runs: <c>collect_now</c> runs the detectors without resolving
+/// anything. The package <c>CamusDB.Dba.Testing</c> has scenarios for both.</para>
 /// </summary>
 public interface IFindingStore
 {
@@ -48,9 +49,13 @@ public interface IFindingStore
 
     /// <summary>
     /// Sets a finding's status and an operator note. A null note keeps the old one. False when the
-    /// finding does not exist.
+    /// finding does not exist. Each change, with its own note, goes to <see cref="FindingEventsAsync"/>,
+    /// with the time and the actor that made it.
     /// </summary>
-    Task<bool> SetFindingStatusAsync(string id, FindingStatus status, string? note, CancellationToken ct = default);
+    Task<bool> SetFindingStatusAsync(string id, FindingStatus status, string? note, long nowMs, Actor actor, CancellationToken ct = default);
+
+    /// <summary>The status changes of a finding, oldest first.</summary>
+    Task<IReadOnlyList<FindingEvent>> FindingEventsAsync(string findingId, CancellationToken ct = default);
 
     /// <summary>Records that an agent run started for these findings, for the cooldown.</summary>
     Task MarkAgentRunAsync(IEnumerable<string> findingIds, long nowMs, CancellationToken ct = default);
@@ -70,6 +75,7 @@ public interface IFindingStore
         string verification,
         string confidence,
         long nowMs,
+        Actor actor,
         CancellationToken ct = default);
 
     /// <summary>Recommendations, newest first.</summary>
@@ -80,6 +86,9 @@ public interface IFindingStore
 
     /// <summary>Records the start of a run of the <see cref="Agent.AgentLauncher"/>, and returns its id.</summary>
     Task<long> StartAgentRunAsync(string cluster, string command, IEnumerable<string> findingIds, long nowMs, CancellationToken ct = default);
+
+    /// <summary>When the newest agent run of <paramref name="cluster"/> started, or null when none did.</summary>
+    Task<long?> LastAgentRunStartMsAsync(string cluster, CancellationToken ct = default);
 
     /// <summary>Records the end of a run, with its exit code and the end of its output.</summary>
     Task FinishAgentRunAsync(long id, int exitCode, string output, long nowMs, CancellationToken ct = default);

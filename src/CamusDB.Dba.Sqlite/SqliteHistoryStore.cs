@@ -9,6 +9,7 @@ using System.Text.Json;
 using CamusDB.Dba.Core.Collection;
 using CamusDB.Dba.Core.Config;
 using CamusDB.Dba.Core.History;
+using CamusDB.Dba.Core.Safety;
 using Microsoft.Data.Sqlite;
 
 namespace CamusDB.Dba.Sqlite;
@@ -38,6 +39,12 @@ namespace CamusDB.Dba.Sqlite;
 /// writes findings and recommendations). The file runs in WAL mode with a busy timeout, so a
 /// reader never blocks the writer and short write conflicts wait instead of failing.</para>
 ///
+/// <para><b>The file holds production data.</b> Slow-log and statement text keep the literal
+/// values the application sent, and transactions carry user names and client addresses. The
+/// directory is created 0700 and the file is kept 0600 (SQLite gives its WAL and shared-memory
+/// files the mode of the database file), and <c>secure_delete</c> overwrites what
+/// <see cref="PruneAsync"/> deletes.</para>
+///
 /// <para><b>Every method completes before it returns.</b> SQLite reads and writes a local file, and its
 /// provider has no asynchronous I/O. The tasks exist because the interfaces also serve stores behind a
 /// network.</para>
@@ -55,7 +62,17 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
         Path = path == ":memory:" ? path : DbaConfig.ResolvePath(path);
 
         if (Path != ":memory:")
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        {
+            PrivateFiles.EnsureDirectory(System.IO.Path.GetDirectoryName(Path)!);
+
+            // An empty file is an empty SQLite database. Creating it first fixes its mode before
+            // SQLite opens it, and SQLite gives the WAL and the shared-memory file the same mode.
+            if (!File.Exists(Path))
+                PrivateFiles.Write(Path, "");
+
+            foreach (string file in new[] { Path, Path + "-wal", Path + "-shm" })
+                PrivateFiles.Restrict(file);
+        }
 
         connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -70,6 +87,7 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
         Execute("PRAGMA busy_timeout = 5000;");
         Execute("PRAGMA synchronous = NORMAL;");
         Execute("PRAGMA foreign_keys = ON;");
+        Execute("PRAGMA secure_delete = ON;");
 
         Migrate();
     }
@@ -294,6 +312,17 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
             );
             CREATE INDEX IF NOT EXISTS ix_recommendations_finding ON recommendations (finding_id);
 
+            CREATE TABLE IF NOT EXISTS finding_events (
+                finding_id TEXT NOT NULL REFERENCES findings (id) ON DELETE CASCADE,
+                at_ms INTEGER NOT NULL,
+                actor TEXT NOT NULL,
+                agent_run_id INTEGER,
+                old_status TEXT,
+                new_status TEXT NOT NULL,
+                note TEXT
+            );
+            CREATE INDEX IF NOT EXISTS ix_finding_events ON finding_events (finding_id, at_ms);
+
             CREATE TABLE IF NOT EXISTS agent_runs (
                 id INTEGER PRIMARY KEY,
                 cluster TEXT NOT NULL,
@@ -310,6 +339,9 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
         // existing table as it is.
         AddColumn("snapshots", "transactions", "TEXT");
         AddColumn("snapshots", "partitions", "TEXT");
+        AddColumn("snapshots", "branches", "TEXT");
+        AddColumn("recommendations", "recorded_by", "TEXT");
+        AddColumn("recommendations", "agent_run_id", "INTEGER");
     }
 
     /// <summary>
@@ -500,8 +532,8 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
 
         long id;
         using (SqliteCommand command = Command("""
-            INSERT INTO snapshots (cluster, node, taken_ms, reachable, error, capabilities, view_errors, resources, running, slow_log_lost, restarted, transactions, partitions)
-            VALUES ($c, $n, $t, $r, $e, $cap, $ve, $res, $run, $lost, $rs, $tx, $parts)
+            INSERT INTO snapshots (cluster, node, taken_ms, reachable, error, capabilities, view_errors, resources, running, slow_log_lost, restarted, transactions, partitions, branches)
+            VALUES ($c, $n, $t, $r, $e, $cap, $ve, $res, $run, $lost, $rs, $tx, $parts, $br)
             RETURNING id
             """, tx,
             ("$c", node.Cluster), ("$n", node.Node), ("$t", node.TakenAtMs), ("$r", node.Reachable ? 1 : 0),
@@ -511,7 +543,8 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
             ("$run", node.RunningQueries.Count == 0 ? null : JsonSerializer.Serialize(node.RunningQueries, DbaConfig.JsonOptions)),
             ("$lost", slowLogLost), ("$rs", restarted ? 1 : 0),
             ("$tx", node.OpenTransactions.Count == 0 ? null : JsonSerializer.Serialize(node.OpenTransactions, DbaConfig.JsonOptions)),
-            ("$parts", node.Partitions.Count == 0 ? null : JsonSerializer.Serialize(node.Partitions, DbaConfig.JsonOptions))))
+            ("$parts", node.Partitions.Count == 0 ? null : JsonSerializer.Serialize(node.Partitions, DbaConfig.JsonOptions)),
+            ("$br", node.ExperimentBranches.Count == 0 ? null : JsonSerializer.Serialize(node.ExperimentBranches))))
         {
             id = (long)command.ExecuteScalar()!;
         }
@@ -787,7 +820,16 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
         }
     }
 
-    /// <summary>Deletes snapshots and history older than <paramref name="cutoffMs"/>. Findings are kept.</summary>
+    /// <summary>
+    /// Deletes what is older than <paramref name="cutoffMs"/>: snapshots and their rows, slow-log
+    /// entries, table statistics, setting changes, agent runs, statement shapes (and their sample
+    /// text) not seen since, and the settings of nodes not seen since.
+    ///
+    /// <para>Findings are kept, because this file also holds them. A finding that resolved, or that
+    /// is suppressed and was not seen, before the cutoff keeps its title and its recommendations, but
+    /// its evidence is cleared, because the evidence quotes statement text. Open findings keep their
+    /// evidence: it is current.</para>
+    /// </summary>
     public Task PruneAsync(long cutoffMs, CancellationToken ct = default) =>
         Complete(() =>
         {
@@ -796,5 +838,13 @@ public sealed partial class SqliteHistoryStore : IHistoryReader, ISnapshotSink, 
             Execute("DELETE FROM table_stats WHERE taken_ms < $t", ("$t", cutoffMs));
             Execute("DELETE FROM variable_changes WHERE changed_ms < $t", ("$t", cutoffMs));
             Execute("DELETE FROM agent_runs WHERE started_ms < $t", ("$t", cutoffMs));
+            Execute("DELETE FROM statement_shapes WHERE last_seen_ms < $t", ("$t", cutoffMs));
+            Execute("DELETE FROM statement_cumulative WHERE NOT EXISTS (SELECT 1 FROM statement_shapes s WHERE s.cluster = statement_cumulative.cluster AND s.database = statement_cumulative.database AND s.shape_id = statement_cumulative.shape_id)");
+            Execute("DELETE FROM variables WHERE updated_ms < $t", ("$t", cutoffMs));
+            Execute("""
+                UPDATE findings SET evidence = '{"pruned":true}'
+                WHERE evidence <> '{"pruned":true}'
+                  AND ((status = 'resolved' AND resolved_ms < $t) OR (status = 'suppressed' AND last_seen_ms < $t))
+                """, ("$t", cutoffMs));
         }, ct);
 }

@@ -33,7 +33,14 @@ public sealed class StatementRefusedException(string message) : Exception(messag
 /// </list>
 /// <para>The checks read <see cref="SqlText.Structure"/>, where comments are gone and literals are
 /// blank. A leading comment cannot hide the real first keyword, and a literal that contains
-/// <c>';'</c> or <c>'for update'</c> is neither a false refusal nor a way around one.</para>
+/// <c>';'</c> or <c>'for update'</c> is neither a false refusal nor a way around one. A text that
+/// the CamusDB lexer could read differently (<see cref="SqlText.Problem"/>) is refused.</para>
+///
+/// <para><b>The guard is the first layer, not the only one.</b> It matches keywords and function
+/// names, so it cannot see a user-defined function that draws from a sequence. Every statement that
+/// can evaluate an expression therefore also runs in a transaction that the client declares
+/// read-only (<see cref="NeedsReadOnlyTransaction"/>, <see cref="GuardedQuery"/>), and the server
+/// refuses a write, a DDL statement or a sequence draw there.</para>
 /// </summary>
 public static partial class StatementGuard
 {
@@ -70,9 +77,14 @@ public static partial class StatementGuard
 
     private static readonly HashSet<string> MetadataKeywords = new(StringComparer.OrdinalIgnoreCase) { "SHOW", "DESCRIBE", "DESC", "EXPLAIN" };
 
+    [GeneratedRegex(@"\b(LIMIT|OFFSET)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex LimitOrOffset();
+
     private static readonly HashSet<string> QueryKeywords = new(StringComparer.OrdinalIgnoreCase) { "SELECT", "WITH" };
 
     private static readonly HashSet<string> ReadKeywords = new([.. QueryKeywords, .. MetadataKeywords], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> CatalogKeywords = new(StringComparer.OrdinalIgnoreCase) { "SHOW", "DESCRIBE", "DESC" };
 
     /// <summary>True when the statement has a <c>@name</c> placeholder outside its literals.</summary>
     public static bool HasPlaceholder(SqlText sql) => Placeholder().IsMatch(sql.Structure);
@@ -87,10 +99,78 @@ public static partial class StatementGuard
         if (!parsed.Terminated)
             throw new StatementRefusedException("A literal or a comment in the statement has no end.");
 
+        if (parsed.Problem is { } problem)
+            throw new StatementRefusedException($"The CamusDB lexer could read this statement differently than the guard does: {problem}. Rewrite that part.");
+
         if (parsed.Structure.Contains(';'))
             throw new StatementRefusedException("Send one statement at a time.");
 
         return parsed;
+    }
+
+    /// <summary>
+    /// False only for a <c>SHOW</c> or <c>DESCRIBE</c> statement without a parenthesis outside its
+    /// literals. Such a statement holds names, keywords and <c>LIKE</c> strings and nothing else, so it
+    /// cannot call a function, and it runs as an ordinary autocommit statement. That matters because
+    /// the server runs its server-level views (<c>SHOW SLOW QUERIES</c>, <c>SHOW VARIABLES</c> and the
+    /// others) with no transaction, and a transaction needs a database. Every other statement can
+    /// evaluate an expression, and runs in a transaction that the client declares read-only.
+    /// </summary>
+    /// <param name="checkedStatement">A statement that <see cref="RequireReadOnly"/> returned.</param>
+    public static bool NeedsReadOnlyTransaction(string checkedStatement)
+    {
+        string structure = SqlText.Parse(checkedStatement).Structure;
+        Match leading = LeadingKeyword().Match(structure);
+
+        return !(leading.Success
+            && !leading.Groups["open"].Value.Contains('(')
+            && CatalogKeywords.Contains(leading.Groups["word"].Value)
+            && !structure.Contains('('));
+    }
+
+    /// <summary>
+    /// Appends <c>LIMIT <paramref name="limit"/></c> to a query that has no <c>LIMIT</c> or
+    /// <c>OFFSET</c> of its own at the top level, so the server can stop when the caller has enough
+    /// rows. Any other statement (EXPLAIN, SHOW, DESCRIBE, or a query with its own limit) is
+    /// returned as it is.
+    /// </summary>
+    /// <param name="checkedStatement">A statement that <see cref="RequireReadOnly"/> returned.</param>
+    public static string WithRowLimit(string checkedStatement, int limit)
+    {
+        SqlText parsed = SqlText.Parse(checkedStatement);
+        string structure = parsed.Structure;
+
+        if (!QueryKeywords.Contains(LeadingKeyword().Match(structure).Groups["word"].Value))
+            return parsed.Text;
+
+        string topLevel = TopLevel(structure);
+
+        return LimitOrOffset().IsMatch(topLevel)
+            ? parsed.Text
+            : $"{parsed.Text} LIMIT {limit.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>The structure with everything inside parentheses replaced by spaces.</summary>
+    private static string TopLevel(string structure)
+    {
+        char[] result = structure.ToCharArray();
+        int depth = 0;
+
+        for (int i = 0; i < result.Length; i++)
+        {
+            char c = result[i];
+
+            if (c == '(')
+                depth++;
+
+            if (depth > 0)
+                result[i] = ' ';
+
+            if (c == ')' && depth > 0)
+                depth--;
+        }
+
+        return new string(result);
     }
 
     /// <summary>
@@ -198,6 +278,11 @@ public static partial class StatementGuard
 
         if (!match.Success)
             throw new StatementRefusedException("A branch experiment accepts only CREATE [UNIQUE] INDEX … ON t [USING GIN] (…) or ALTER TABLE t ADD [UNIQUE] INDEX ….");
+
+        // ALTER TABLE t ADD INDEX i (a), DROP COLUMN c is two actions. Index DDL has a comma only
+        // inside its column lists.
+        if (TopLevel(parsed.Structure).Contains(','))
+            throw new StatementRefusedException("The statement does more than add one index. Send each index as its own statement.");
 
         return (parsed.Text, match.Groups["table"].Value.Trim('`'));
     }

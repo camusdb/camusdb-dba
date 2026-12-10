@@ -145,8 +145,18 @@ catch (Exception ex) when (DbaToolService.IsActionable(ex))
 }
 ```
 
-`IsActionable` is true for a refused statement, a bad argument, a CamusDB error code and a node that does not
-answer. Do not give the message of another exception to the model. It comes from a bug or from your store.
+`IsActionable` is true for a refused statement, a bad argument, a CamusDB error code, a node that does not
+answer and a missing credential. Do not give the message of another exception to the model. It comes from a bug
+or from your store.
+
+Two more arguments of the constructor decide what the model can do:
+
+- `actor`: who calls the tools. Give `Actor.AgentRun(id)` when no person approves the calls of the model. The
+  service then refuses to suppress a finding, because a suppressed finding stays hidden from each later run. Each
+  status change and each recommendation records the actor. The default is `Actor.InteractiveSession`.
+- `budget`: the limit on live statements. One `LiveBudget` sends one statement at a time, and at most
+  `DbaConfig.LiveStatementsPerMinute` per minute. Give all the services of a process the same budget; without one,
+  each service makes its own.
 
 `AGENTS.md` in the repository has the instructions for the model: the rules, the playbook for each detector and
 the format of a recommendation.
@@ -166,6 +176,7 @@ in the file) to change that:
 Some column values still pass, and only a privilege on the server can stop them:
 
 - `SHOW STATISTICS` has the lowest and the highest value of a column.
-- The slow log, the statement statistics and the findings have the SQL text of the application, with its
-  literals.
+- The slow log, the statement statistics and the findings have the SQL text of the application. The tools
+  replace each literal with `?`, unless the call sets `includeRawSql`. Other column values of a live result are
+  not changed.
 - The plan of a view has the value of a subquery that the view itself contains.

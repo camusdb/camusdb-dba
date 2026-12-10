@@ -53,7 +53,8 @@ public class TestDetectors
         Assert.That(f.Subject, Is.EqualTo("shape:shop:hot"));
         Assert.That(f.Evidence["read_amplification"]!.GetValue<double>(), Is.EqualTo(2000));
         Assert.That(f.Evidence["candidate_indexes"]![0]!["create"]!.GetValue<string>(), Is.EqualTo("CREATE INDEX dba_orders_region ON orders (region)"));
-        Assert.That(node.Calls.Single(), Does.StartWith("query shop: EXPLAIN SELECT"), "only a plain EXPLAIN is sent");
+        Assert.That(node.Calls.Single(c => c.StartsWith("query", StringComparison.Ordinal)), Does.StartWith("query-ro shop: EXPLAIN SELECT"),
+            "only a plain EXPLAIN is sent, in a read-only transaction");
     }
 
     [Test]

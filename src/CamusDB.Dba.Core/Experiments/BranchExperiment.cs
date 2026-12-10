@@ -92,6 +92,9 @@ public sealed class BranchExperiment
         List<(string Statement, string Table)> ddl = [.. indexStatements.Select(StatementGuard.RequireIndexDdl)];
         runs = Math.Clamp(runs, 1, 5);
 
+        // Before anything reaches the node: an old server fails here, not after the branch exists.
+        await ServerVersionGate.RequireAsync(node, time.GetUtcNow().ToUnixTimeMilliseconds(), ct).ConfigureAwait(false);
+
         foreach (string table in ddl.Select(d => d.Table).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             SqlResult stats = await node.QueryAsync(database, $"SHOW STATISTICS FOR {SnapshotCollector.Quote(table)}", 0, ct).ConfigureAwait(false);
@@ -177,9 +180,10 @@ public sealed class BranchExperiment
             caveats);
     }
 
-    private static async Task<PlanRun> MeasureAsync(INodeClient node, string branch, string select, CancellationToken ct)
+    private async Task<PlanRun> MeasureAsync(INodeClient node, string branch, string select, CancellationToken ct)
     {
-        SqlResult rows = await node.QueryAsync(branch, "EXPLAIN (ANALYZE) " + select, 500, ct).ConfigureAwait(false);
+        // EXPLAIN (ANALYZE) executes the query, so it runs read-only like any other guarded statement.
+        SqlResult rows = await GuardedQuery.RunAsync(node, branch, "EXPLAIN (ANALYZE) " + select, 500, time.GetUtcNow().ToUnixTimeMilliseconds(), ct, allowExplainAnalyze: true).ConfigureAwait(false);
         ExplainPlan plan = ExplainPlan.From(rows);
 
         return new PlanRun(

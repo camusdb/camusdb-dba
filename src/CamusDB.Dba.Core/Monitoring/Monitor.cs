@@ -30,7 +30,8 @@ public sealed record CycleResult(
 ///
 /// <para><b>The agent run does not block collection.</b> A diagnosis can take minutes; the loop
 /// starts it in the background and keeps collecting, so the history has no gap while the agent
-/// works. At most one agent run per cluster is in flight.</para>
+/// works. At most one agent run per cluster is in flight, and a new one starts no sooner than
+/// <see cref="AgentConfig.MinMinutesBetweenRuns"/> after the previous start.</para>
 ///
 /// <para><b>One failing cluster does not stop the others.</b> Each cluster's cycle catches its own
 /// errors and reports them in its log line.</para>
@@ -69,7 +70,8 @@ public sealed class Monitor
     /// <param name="clients">Builds the node clients.</param>
     /// <param name="engine">The detectors to run. All of them when null.</param>
     /// <param name="time">The clock of the cycles, the snapshots and the findings. The system clock when null.</param>
-    public Monitor(DbaConfig config, DbaBackends backends, INodeClientFactory clients, DetectionEngine? engine = null, TimeProvider? time = null)
+    /// <param name="credentials">The credentials that an agent run hands to its MCP server. The environment when null.</param>
+    public Monitor(DbaConfig config, DbaBackends backends, INodeClientFactory clients, DetectionEngine? engine = null, TimeProvider? time = null, NodeCredentialSource? credentials = null)
     {
         if (backends.Sink is null)
             throw new ArgumentException("The configured backends need no collector: they read history from its source. Run detection instead of collection.", nameof(backends));
@@ -80,7 +82,7 @@ public sealed class Monitor
         this.time = time ?? TimeProvider.System;
         collector = new SnapshotCollector(config, clients, this.time);
         this.engine = engine ?? new DetectionEngine(backends.Findings);
-        launcher = new AgentLauncher(config, backends.Findings, this.time);
+        launcher = new AgentLauncher(config, backends.Findings, this.time, credentials);
     }
 
     /// <summary>Runs one collection and detection cycle over every cluster.</summary>
@@ -127,7 +129,8 @@ public sealed class Monitor
     }
 
     /// <summary>Collects, stores and detects for one cluster.</summary>
-    public async Task<CycleResult> RunClusterAsync(ClusterConfig cluster, bool tableStats, bool runAgent, Action<string>? log, CancellationToken ct)
+    /// <param name="countCleanRuns">False for a pass outside the collector's loop (<c>collect_now</c>), which must not resolve findings.</param>
+    public async Task<CycleResult> RunClusterAsync(ClusterConfig cluster, bool tableStats, bool runAgent, Action<string>? log, CancellationToken ct, bool countCleanRuns = true)
     {
         ClusterSnapshot snapshot = await collector.CollectAsync(cluster, tableStats, ct).ConfigureAwait(false);
         await backends.Sink!.StoreAsync(snapshot, ct).ConfigureAwait(false);
@@ -142,7 +145,7 @@ public sealed class Monitor
             Clients = clients.Create(cluster),
         };
 
-        DetectionSummary detection = await engine.RunAsync(context, ct).ConfigureAwait(false);
+        DetectionSummary detection = await engine.RunAsync(context, ct, countCleanRuns).ConfigureAwait(false);
 
         if (runAgent && config.Agent.Enabled)
             await StartAgentIfNeededAsync(cluster.Name, log, ct).ConfigureAwait(false);
@@ -166,6 +169,9 @@ public sealed class Monitor
         try
         {
             if (agentRuns.TryGetValue(cluster, out Task? running) && !running.IsCompleted)
+                return;
+
+            if (!await launcher.RunAllowedNowAsync(cluster, ct).ConfigureAwait(false))
                 return;
 
             List<StoredFinding> eligible = await launcher.EligibleAsync(cluster, ct).ConfigureAwait(false);

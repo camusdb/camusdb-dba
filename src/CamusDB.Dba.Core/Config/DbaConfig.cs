@@ -5,6 +5,7 @@
  * file that was distributed with this source code.
  */
 
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -17,8 +18,15 @@ namespace CamusDB.Dba.Core.Config;
 ///
 /// <para><b>Credentials never live here.</b> A cluster names the environment variables that
 /// hold its user, password or token (<see cref="ClusterConfig.UserEnv"/> and the others), so the
-/// file can be committed and shared while secrets stay in the process environment. A host can give
-/// them with a <see cref="Client.NodeCredentialSource"/> instead.</para>
+/// file can be committed and shared while secrets stay in the process environment. Each name must
+/// start with <c>CAMUS_DBA_</c>: a file from someone else cannot send an unrelated secret, such as
+/// <c>AWS_SECRET_ACCESS_KEY</c>, to the endpoints it lists. A host can give the credentials with a
+/// <see cref="Client.NodeCredentialSource"/> instead.</para>
+///
+/// <para><b>Which file is read.</b> The one that <c>--config</c> names, else the one that
+/// <c>$CAMUS_DBA_CONFIG</c> names, else <c>camusdb-dba.json</c> next to the binary. A file in the
+/// current directory is never read unless one of those names it: the file chooses the endpoints
+/// that receive the credentials and the command that <c>collect --agent</c> runs.</para>
 ///
 /// <para>Every threshold has a default that is safe on a busy production node. The defaults are
 /// deliberately conservative: a detector that fires too often teaches the operator to ignore it,
@@ -70,25 +78,52 @@ public sealed class DbaConfig
     public AgentConfig Agent { get; set; } = new();
 
     /// <summary>
-    /// Loads the configuration from <paramref name="path"/>, or returns a configuration with one
-    /// local cluster at <c>http://localhost:5095</c> when the file does not exist. The fallback is
-    /// what lets <c>camusdb-dba collect --once</c> work on a developer machine with no setup.
+    /// Live statements (<c>explain_query</c>, <c>run_diagnostic_query</c>, <c>whatif_index</c>) that
+    /// one MCP server sends per minute, over all clusters. They run one at a time.
+    /// </summary>
+    public int LiveStatementsPerMinute { get; set; } = 30;
+
+    /// <summary>The file name looked for next to the binary.</summary>
+    public const string FileName = "camusdb-dba.json";
+
+    /// <summary>The file this configuration was read from; null for the built-in fallback.</summary>
+    [JsonIgnore]
+    public string? SourcePath { get; private set; }
+
+    /// <summary>
+    /// A <see cref="FileName"/> in the current directory that <see cref="Load"/> did not read,
+    /// because nothing named it. <see cref="Warnings"/> reports it.
+    /// </summary>
+    [JsonIgnore]
+    public string? IgnoredLocalFile { get; private set; }
+
+    /// <summary>
+    /// Loads the configuration from <paramref name="path"/>, else from <c>$CAMUS_DBA_CONFIG</c>, else
+    /// from <see cref="FileName"/> next to the binary. A file that the first two name must exist.
+    /// With none of them, returns one unauthenticated local cluster at <c>http://localhost:5095</c>,
+    /// so <c>camusdb-dba collect --once</c> works on a developer machine; <see cref="Warnings"/> says
+    /// so.
     /// </summary>
     public static DbaConfig Load(string? path)
     {
-        string resolved = ResolvePath(path ?? Environment.GetEnvironmentVariable("CAMUS_DBA_CONFIG") ?? "camusdb-dba.json");
+        string? named = path ?? (Environment.GetEnvironmentVariable("CAMUS_DBA_CONFIG") is { Length: > 0 } fromEnv ? fromEnv : null);
+        string resolved = named is not null ? ResolvePath(named) : Path.Combine(AppContext.BaseDirectory, FileName);
 
         if (!File.Exists(resolved))
         {
-            if (path is not null)
+            if (named is not null)
                 throw new FileNotFoundException($"Configuration file '{resolved}' does not exist.", resolved);
 
-            return Default();
+            DbaConfig fallback = Default();
+            string local = Path.GetFullPath(FileName);
+            fallback.IgnoredLocalFile = File.Exists(local) ? local : null;
+            return fallback;
         }
 
         DbaConfig config = JsonSerializer.Deserialize<DbaConfig>(File.ReadAllText(resolved), JsonOptions)
             ?? throw new InvalidDataException($"Configuration file '{resolved}' is empty.");
 
+        config.SourcePath = resolved;
         config.Validate();
         return config;
     }
@@ -129,6 +164,88 @@ public sealed class DbaConfig
 
         if (!Experiments.BranchPrefix.StartsWith("dba_", StringComparison.Ordinal))
             throw new InvalidDataException("experiments.branch_prefix must start with 'dba_', so a branch the agent made is never mistaken for a user database.");
+
+        foreach (ClusterConfig cluster in Clusters)
+            foreach ((string key, string variable) in cluster.CredentialVariables())
+                if (!variable.StartsWith(ClusterConfig.CredentialPrefix, StringComparison.Ordinal) || variable.Length == ClusterConfig.CredentialPrefix.Length)
+                    throw new InvalidDataException($"Cluster '{cluster.Name}': {key} is '{variable}'. A credential variable must start with {ClusterConfig.CredentialPrefix}, so the file cannot send another secret of the environment to its endpoints.");
+
+        if (LiveStatementsPerMinute < 1)
+            throw new InvalidDataException("live_statements_per_minute must be at least 1.");
+
+        if (Agent.MinMinutesBetweenRuns < 0)
+            throw new InvalidDataException("agent.min_minutes_between_runs cannot be negative.");
+    }
+
+    /// <summary>
+    /// What an operator should know before the process sends anything: the built-in fallback, a
+    /// configuration file in the current directory that was not read, plain HTTP to another host, and
+    /// credential variables that have no value.
+    /// </summary>
+    /// <param name="credentialsFromEnvironment">
+    /// False when something other than the environment gives the credentials (a run file, a host's
+    /// <see cref="Client.NodeCredentialSource"/>), so an unset variable is not a problem.
+    /// </param>
+    public IReadOnlyList<string> Warnings(bool credentialsFromEnvironment = true)
+    {
+        List<string> warnings = [];
+
+        if (SourcePath is null)
+            warnings.Add("No configuration file was read (--config, $CAMUS_DBA_CONFIG, or camusdb-dba.json next to the binary): watching one unauthenticated cluster at http://localhost:5095.");
+
+        if (IgnoredLocalFile is not null)
+            warnings.Add($"{IgnoredLocalFile} exists but was not read. A file in the current directory is read only when --config or $CAMUS_DBA_CONFIG names it.");
+
+        foreach (ClusterConfig cluster in Clusters)
+        {
+            foreach (string node in cluster.Nodes)
+                if (Uri.TryCreate(node, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttp && !IsLoopback(uri))
+                    warnings.Add($"Cluster '{cluster.Name}': {node} is plain HTTP to another host. Statement text and results cross the network unencrypted, and the client sends no credential over it.");
+
+            foreach ((string key, string variable) in cluster.CredentialVariables())
+                if (credentialsFromEnvironment && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable)))
+                    warnings.Add($"Cluster '{cluster.Name}': {key} names {variable}, which is not set. Every connection to the cluster fails until it is.");
+        }
+
+        return warnings;
+    }
+
+    /// <summary>One line per cluster: its nodes and the names (never the values) of its credential variables.</summary>
+    public IEnumerable<string> Describe()
+    {
+        yield return $"configuration: {SourcePath ?? "(built-in fallback)"}";
+
+        foreach (ClusterConfig cluster in Clusters)
+        {
+            string credentials = string.Join(", ", cluster.CredentialVariables().Select(c => $"{c.Key}={c.Variable}"));
+            yield return $"cluster '{cluster.Name}': {string.Join(", ", cluster.Nodes)}; credentials: {(credentials.Length == 0 ? "none" : credentials)}";
+        }
+    }
+
+    private static bool IsLoopback(Uri uri) =>
+        uri.IsLoopback || (IPAddress.TryParse(uri.Host.Trim('[', ']'), out IPAddress? address) && IPAddress.IsLoopback(address));
+
+    /// <summary>
+    /// True when the agent may read <paramref name="database"/> of <paramref name="cluster"/>: it is
+    /// not an experiment branch, not excluded, and included when the cluster lists databases. A row
+    /// with no database (a server-level statement) belongs to no database, so no filter can name it,
+    /// and it is kept.
+    /// </summary>
+    public bool Watches(ClusterConfig cluster, string? database)
+    {
+        if (string.IsNullOrEmpty(database))
+            return true;
+
+        return !database.StartsWith(Experiments.BranchPrefix, StringComparison.Ordinal)
+            && !cluster.ExcludeDatabases.Contains(database, StringComparer.Ordinal)
+            && (cluster.Databases.Count == 0 || cluster.Databases.Contains(database, StringComparer.Ordinal));
+    }
+
+    /// <summary>Throws when <see cref="Watches"/> is false, for the tools that take a database argument.</summary>
+    public void RequireWatched(ClusterConfig cluster, string? database)
+    {
+        if (!Watches(cluster, database))
+            throw new ArgumentException($"Database '{database}' is outside the databases this agent watches on cluster '{cluster.Name}' (databases, exclude_databases, or an experiment branch).");
     }
 
     /// <summary>Finds a cluster by name, or the only cluster when <paramref name="name"/> is null.</summary>
@@ -188,6 +305,22 @@ public sealed class ClusterConfig
 
     /// <summary>Environment variable that holds a bearer token minted elsewhere.</summary>
     public string? AccessTokenEnv { get; set; }
+
+    /// <summary>The prefix that every credential variable name must have.</summary>
+    public const string CredentialPrefix = "CAMUS_DBA_";
+
+    /// <summary>The credential variables this cluster names, with the configuration key of each.</summary>
+    public IEnumerable<(string Key, string Variable)> CredentialVariables()
+    {
+        if (UserEnv is not null)
+            yield return ("user_env", UserEnv);
+
+        if (PasswordEnv is not null)
+            yield return ("password_env", PasswordEnv);
+
+        if (AccessTokenEnv is not null)
+            yield return ("access_token_env", AccessTokenEnv);
+    }
 }
 
 /// <summary>
@@ -335,22 +468,29 @@ public sealed class AgentConfig
 
     /// <summary>
     /// Arguments. <c>{prompt}</c> is replaced with the prompt text, <c>{prompt_file}</c> with a
-    /// file that holds it, and <c>{workdir}</c> with the repository directory.
+    /// file that holds it, <c>{workdir}</c> with the working directory, and <c>{run_file}</c> with
+    /// the run file that the MCP server reads (see <see cref="Agent.AgentRunFile"/>).
     /// </summary>
     /// <remarks>
     /// The default runs Claude Code headless with only this repository's MCP server, and allows
-    /// every tool of that server and nothing else. For Codex, see <c>examples/</c>.
+    /// every tool of that server and nothing else. It appends AGENTS.md to the system prompt, so the
+    /// run has its rules whatever instruction files Claude Code loads by itself. For Codex, see
+    /// <c>examples/</c>.
     /// </remarks>
     public List<string> Args { get; set; } =
     [
         "-p", "{prompt}",
+        "--append-system-prompt-file", "{workdir}/AGENTS.md",
         "--mcp-config", ".mcp.json",
         "--strict-mcp-config",
         "--allowedTools", "mcp__camusdb-dba",
         "--output-format", "text",
     ];
 
-    /// <summary>Directory the agent runs in; it must hold the AGENTS.md and the MCP configuration.</summary>
+    /// <summary>
+    /// Directory the agent runs in; it must hold AGENTS.md, the prompts and the MCP configuration.
+    /// Null means the directory of the configuration file.
+    /// </summary>
     public string? WorkingDirectory { get; set; }
 
     /// <summary>Lowest severity that triggers a run.</summary>
@@ -361,4 +501,11 @@ public sealed class AgentConfig
 
     /// <summary>Hard limit on one agent run.</summary>
     public int TimeoutMinutes { get; set; } = 20;
+
+    /// <summary>
+    /// Minutes between the starts of two runs of the collector for one cluster, so a workload that
+    /// keeps opening new findings does not keep an agent running. <c>camusdb-dba agent</c>, which an
+    /// operator starts by hand, ignores it.
+    /// </summary>
+    public int MinMinutesBetweenRuns { get; set; } = 30;
 }

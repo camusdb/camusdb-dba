@@ -1,12 +1,14 @@
 ### acknowledged
 {
   "id": "observability-2fff52a257",
-  "status": "acknowledged"
+  "status": "acknowledged",
+  "recorded_by": "interactive session"
 }
 ### suppressed
 {
   "id": "resources-f09a3f0bfe",
-  "status": "suppressed"
+  "status": "suppressed",
+  "recorded_by": "interactive session"
 }
 ### resolved
 McpException: Findings resolve on their own when the detector stops seeing them.
