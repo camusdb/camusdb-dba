@@ -425,6 +425,33 @@ public class TestDetectors
         Assert.That(result.Findings.Select(f => f.Subject), Is.EquivalentTo(new[] { "unreachable:n2", "view:SHOW INDEX USAGE:n1" }));
     }
 
+    /// <summary>
+    /// The client and a node that requires TLS both answer CADB0519, and the fixes differ: only the client's
+    /// refusal goes away with allow_insecure_credentials. The client refuses only plain http to another host
+    /// with the option off, so every other case is the node.
+    /// </summary>
+    [TestCase("http://10.142.0.2:5096", false, "client", "The collector refuses to send credentials to http://10.142.0.2:5096 over http (CADB0519)")]
+    [TestCase("http://10.142.0.2:5096", true, "node", "Node http://10.142.0.2:5096 requires TLS for a login (CADB0519)")]
+    [TestCase("https://db.example:7141", false, "node", "Node https://db.example:7141 requires TLS for a login (CADB0519)")]
+    public async Task ObservabilityNamesWhichSideRefusedTheCredentials(string endpoint, bool allow, string refusedBy, string title)
+    {
+        using TestHistory h = new();
+        h.ClusterConfig.AllowInsecureCredentials = allow;
+
+        string error = refusedBy == "client"
+            ? "CADB0519: This connection string configures credentials against the Endpoint, which is neither https nor loopback."
+            : "CADB0519: Authentication is enabled and requires a TLS (HTTPS) connection";
+        await h.Add(Minutes(0), new NodeSnapshot { Cluster = Cluster, Node = endpoint, TakenAtMs = Minutes(0), Reachable = false, Error = error });
+
+        Finding f = (await h.Run(new ObservabilityDetector(), Minutes(1))).Findings.Single();
+
+        Assert.That(f.Subject, Is.EqualTo($"credentials_refused:{endpoint}"));
+        Assert.That(f.Title, Is.EqualTo(title));
+        Assert.That((string?)f.Evidence["refused_by"], Is.EqualTo(refusedBy));
+        Assert.That((bool?)f.Evidence["allow_insecure_credentials"], Is.EqualTo(allow));
+        Assert.That((string?)f.Evidence["at"], Is.EqualTo(DetectionContext.Iso(Minutes(0))), "the time in the summary is in the evidence");
+    }
+
     [Test]
     public async Task ObservabilityReportsAFullStatementStatsTable()
     {

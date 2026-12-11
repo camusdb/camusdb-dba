@@ -7,12 +7,14 @@
 
 using System.Globalization;
 using CamusDB.Dba.Core.Collection;
+using CamusDB.Dba.Core.Config;
 using CamusDB.Dba.Core.History;
 
 namespace CamusDB.Dba.Core.Detection.Detectors;
 
 /// <summary>
-/// Reports what keeps the agent from seeing the cluster: a node it cannot reach, a view a node
+/// Reports what keeps the agent from seeing the cluster: a node it cannot reach, a login that the
+/// rule against credentials over plain http stops (<c>CADB0519</c>), a view a node
 /// rejects, a diagnostic that is switched off, a slow query log that overwrites entries faster
 /// than the collector reads them, and an experiment branch that its experiment did not drop.
 ///
@@ -40,6 +42,12 @@ public sealed class ObservabilityDetector : IDetector
 
         foreach (NodeStatus node in context.Nodes)
         {
+            if (!node.Reachable && node.Error?.StartsWith(InsecureTransport, StringComparison.Ordinal) == true)
+            {
+                result.Findings.Add(CredentialsRefused(context.Cluster, node));
+                continue;
+            }
+
             if (!node.Reachable)
             {
                 result.Findings.Add(new Finding
@@ -96,6 +104,60 @@ public sealed class ObservabilityDetector : IDetector
         await AddStatementStatsOverflowAsync(context, result, ct).ConfigureAwait(false);
 
         return result;
+    }
+
+    /// <summary>The code of a refusal to carry a credential over plain http, from the client or from the node.</summary>
+    private const string InsecureTransport = "CADB0519";
+
+    /// <summary>
+    /// Reports a login that the transport rule stopped. The node can be up: the configuration of the
+    /// collector keeps it out, so "does not answer" would send the operator to the wrong host.
+    ///
+    /// <para>Two sides raise <c>CADB0519</c>, and the fixes differ. <c>CamusDB.Client</c> raises it itself,
+    /// before it sends anything, for plain http to another host when
+    /// <see cref="ClusterConfig.AllowInsecureCredentials"/> is off. A node that requires TLS for a login
+    /// raises it for any connection that reaches it as plain http, and the option does not change that.
+    /// The client cannot refuse in any other case, so the configuration tells the two apart.</para>
+    /// </summary>
+    private Finding CredentialsRefused(ClusterConfig cluster, NodeStatus node)
+    {
+        bool byClient = !cluster.AllowInsecureCredentials && ClusterConfig.IsPlainHttpToAnotherHost(node.Node);
+        string at = DetectionContext.Iso(node.TakenAtMs);
+
+        return new Finding
+        {
+            Cluster = cluster.Name,
+            Detector = Name,
+            Category = "observability",
+            Subject = $"credentials_refused:{node.Node}",
+            Severity = Severity.Critical,
+            Title = byClient
+                ? $"The collector refuses to send credentials to {node.Node} over http ({InsecureTransport})"
+                : $"Node {node.Node} requires TLS for a login ({InsecureTransport})",
+            Summary = byClient
+                ? $"CamusDB.Client refuses to send a password or a token to an endpoint that is neither https nor loopback, so the collector sent nothing to {node.Node} at {at}. The node itself can be up. Nothing on this node is monitored until the configuration changes."
+                : $"{node.Node} refused the collector's login at {at}: authentication is on, and the node accepts a credential only over TLS, but the connection reached it as plain http. Nothing on this node is monitored until the collector connects over https.",
+            Evidence = DetectionContext.Evidence(new
+            {
+                node = node.Node,
+                code = InsecureTransport,
+                refused_by = byClient ? "client" : "node",
+                allow_insecure_credentials = cluster.AllowInsecureCredentials,
+                error = node.Error,
+                at,
+            }),
+            NextSteps = byClient
+                ?
+                [
+                    "Give the https endpoint of the node in the cluster's nodes.",
+                    "Or, when the link to the node protects the credentials (a private network, a VPN, a tunnel), set allow_insecure_credentials to true for the cluster (ClusterConfig.AllowInsecureCredentials in a host).",
+                ]
+                :
+                [
+                    "Give the https endpoint of the node in the cluster's nodes. allow_insecure_credentials does not help: it changes only the client's rule.",
+                    "If a proxy ends TLS in front of the node, the node sees plain http. Connect to the node's own TLS port.",
+                ],
+        };
     }
 
     private async Task AddDisabledDiagnosticsAsync(DetectionContext context, DetectorResult result, CancellationToken ct)

@@ -17,7 +17,7 @@ code does the monitoring.
 | `configuration` | Cluster-scope settings that drift between nodes, restart-class changes not in effect yet, risky values | `SHOW VARIABLES` on each node, and the change history | — |
 | `resources` | Disk, memory and CPU pressure; Raft elections, heartbeat delay, refused proposals, stalled Raft log, backlog gate; followers that lag; hash joins that ran as nested loops | Node stats, `raft.*`, `kahuna.persistence.*`, `join.*`, `SHOW PARTITIONS` | — |
 | `workload_change` | Call-rate changes, new statement shapes, and read/write mix shifts | Recent hour against the baseline, per database | `SHOW STATEMENT STATS` |
-| `observability` | Unreachable nodes, missing views, disabled diagnostics, slow-log overflow | The collector's own view of each node | — |
+| `observability` | Unreachable nodes, refused logins (`CADB0519`), missing views, disabled diagnostics, slow-log overflow | The collector's own view of each node | — |
 
 A detector whose input is missing reports **skipped**. It never reports a clean result for
 something it could not check.
@@ -75,6 +75,13 @@ watches one unauthenticated cluster at `http://localhost:5095` and prints a warn
 At startup every command prints to stderr the configuration path, the endpoints of each cluster,
 and the names (never the values) of the credential variables. It also warns about plain HTTP to
 another host and about a credential variable that is not set.
+
+The client sends no password and no token to a node on plain `http` to another host. It refuses
+with `CADB0519` before it sends anything, and the `observability` detector opens a
+`credentials_refused` finding for the node. When the link to the nodes protects the credentials
+(a private network, a VPN, or a tunnel that ends TLS elsewhere), set
+`"allow_insecure_credentials": true` for the cluster. A node that requires TLS for a login
+still refuses plain `http`. Then use its `https` endpoint.
 
 Run continuously with `camusdb-dba collect`, or as a macOS service with
 `examples/co.camusdb.dba.plist`.

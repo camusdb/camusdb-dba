@@ -3,9 +3,30 @@
 The packages `CamusDB.Dba.Core`, `CamusDB.Dba.Sqlite` and `CamusDB.Dba.Testing` have one version. The major and the
 minor number are those of the CamusDB server that the release is tested against.
 
-## Unreleased
+## 0.20.2
 
-The fixes of a security review (`SECURITY-AUDIT.md`). The version number is not set yet.
+A host can let the collector send credentials to a node over a private `http` link.
+
+### Added
+
+- `ClusterConfig.AllowInsecureCredentials` (`allow_insecure_credentials` in the file, default false). When it is on,
+  each connection string of the cluster has `AllowInsecureCredentials=true`, so `CamusDB.Client` sends the password
+  or the token to a node over plain `http` to another host. Turn it on only for a link that protects them: a
+  private network, a VPN, or a tunnel. Without it, the client refuses with `CADB0519`. A node that requires TLS
+  for a login still refuses plain `http`.
+
+### Changed
+
+- The `observability` detector reports a `CADB0519` refusal as `credentials_refused:<node>`, not as
+  `unreachable:<node>` ("does not answer"): the node can be up. The title says whether the client or the node
+  refused, and the evidence has `code`, `refused_by` and `allow_insecure_credentials`. An open `unreachable:`
+  finding of such a node resolves.
+- `DbaConfig.Warnings` says, for each node on plain `http` to another host, whether the client sends credentials
+  to it.
+
+## 0.20.1
+
+The fixes of a security review (`SECURITY-AUDIT.md`).
 
 ### Breaking changes
 

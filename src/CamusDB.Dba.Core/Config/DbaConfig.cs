@@ -198,9 +198,10 @@ public sealed class DbaConfig
 
         foreach (ClusterConfig cluster in Clusters)
         {
-            foreach (string node in cluster.Nodes)
-                if (Uri.TryCreate(node, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttp && !IsLoopback(uri))
-                    warnings.Add($"Cluster '{cluster.Name}': {node} is plain HTTP to another host. Statement text and results cross the network unencrypted, and the client sends no credential over it.");
+            foreach (string node in cluster.Nodes.Where(ClusterConfig.IsPlainHttpToAnotherHost))
+                warnings.Add(cluster.AllowInsecureCredentials
+                    ? $"Cluster '{cluster.Name}': {node} is plain HTTP to another host. Statement text and results cross the network unencrypted, and allow_insecure_credentials lets the client send the password or the token over it. Use it only on a link that protects them."
+                    : $"Cluster '{cluster.Name}': {node} is plain HTTP to another host. Statement text and results cross the network unencrypted, and the client sends no credential over it: a login fails with CADB0519 unless allow_insecure_credentials is true.");
 
             foreach ((string key, string variable) in cluster.CredentialVariables())
                 if (credentialsFromEnvironment && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable)))
@@ -221,9 +222,6 @@ public sealed class DbaConfig
             yield return $"cluster '{cluster.Name}': {string.Join(", ", cluster.Nodes)}; credentials: {(credentials.Length == 0 ? "none" : credentials)}";
         }
     }
-
-    private static bool IsLoopback(Uri uri) =>
-        uri.IsLoopback || (IPAddress.TryParse(uri.Host.Trim('[', ']'), out IPAddress? address) && IPAddress.IsLoopback(address));
 
     /// <summary>
     /// True when the agent may read <paramref name="database"/> of <paramref name="cluster"/>: it is
@@ -305,6 +303,33 @@ public sealed class ClusterConfig
 
     /// <summary>Environment variable that holds a bearer token minted elsewhere.</summary>
     public string? AccessTokenEnv { get; set; }
+
+    /// <summary>
+    /// Lets the client send the password or the token to a node over plain <c>http</c> to another host.
+    /// Off by default.
+    ///
+    /// <para><b>Why the option exists.</b> <c>CamusDB.Client</c> refuses credentials for an endpoint
+    /// that is neither <c>https</c> nor loopback (<c>CADB0519</c>), before anything leaves the process,
+    /// because both would cross the network in clear text. A deployment that reaches its nodes over a
+    /// link that protects them (a private network, a VPN, a tunnel that ends TLS elsewhere) turns it
+    /// on, and the collector then puts <c>AllowInsecureCredentials=true</c> in each connection string.
+    /// The option is a key of its own and not a part of the endpoint text, because the endpoint is also
+    /// the node's name in every finding and every tool lookup.</para>
+    ///
+    /// <para>It changes only the client's rule. A node that requires TLS for a login refuses plain
+    /// <c>http</c> also with this option on.</para>
+    /// </summary>
+    public bool AllowInsecureCredentials { get; set; }
+
+    /// <summary>
+    /// True when <paramref name="endpoint"/> is plain <c>http</c> to a host that is not loopback. The
+    /// client sends no credential to such an endpoint unless <see cref="AllowInsecureCredentials"/> is on.
+    /// </summary>
+    internal static bool IsPlainHttpToAnotherHost(string endpoint) =>
+        Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri)
+        && uri.Scheme == Uri.UriSchemeHttp
+        && !uri.IsLoopback
+        && !(IPAddress.TryParse(uri.Host.Trim('[', ']'), out IPAddress? address) && IPAddress.IsLoopback(address));
 
     /// <summary>The prefix that every credential variable name must have.</summary>
     public const string CredentialPrefix = "CAMUS_DBA_";

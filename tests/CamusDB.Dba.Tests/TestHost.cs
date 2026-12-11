@@ -9,8 +9,10 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using CamusDB.Client;
 using CamusDB.Dba.Core.Client;
+using CamusDB.Dba.Core.Collection;
 using CamusDB.Dba.Core.Config;
 using CamusDB.Dba.Core.Detection;
+using CamusDB.Dba.Core.Detection.Detectors;
 using CamusDB.Dba.Core.History;
 using CamusDB.Dba.Core.Monitoring;
 using CamusDB.Dba.Core.Tools;
@@ -193,6 +195,75 @@ public partial class TestHost
             Environment.SetEnvironmentVariable("CAMUS_DBA_TEST_USER", null);
             Environment.SetEnvironmentVariable("CAMUS_DBA_TEST_PASSWORD", null);
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Credentials over a private http link (Vlitz: the collector could not log in, CADB0519)
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>A node that a host reaches over plain http inside its own network, as Vlitz reaches production.</summary>
+    private const string PrivateHttpNode = "http://10.142.0.2:5096";
+
+    private static ValueTask<NodeCredentials?> PrivateLinkLogin(ClusterConfig cluster, CancellationToken ct) =>
+        ValueTask.FromResult<NodeCredentials?>(new NodeCredentials("dba", "s3cret"));
+
+    private static ValueTask<CamusConnectionStringBuilder> PrivateLinkConnectionString(bool allow) =>
+        new CamusNodeClient(new ClusterConfig { Name = "prod", Nodes = [PrivateHttpNode], Protocol = "Grpc", AllowInsecureCredentials = allow }, PrivateHttpNode, 15, PrivateLinkLogin)
+            .BuildConnectionStringAsync(null, null, CancellationToken.None);
+
+    /// <summary>
+    /// <c>CamusConnection.AccessToken</c> applies the client's transport rule to the connection string and never
+    /// logs in, so the test proves what the client accepts without a node.
+    /// </summary>
+    [Test]
+    public async Task AHostCanAllowCredentialsOverAPrivateHttpLink()
+    {
+        CamusConnectionStringBuilder allowed = await PrivateLinkConnectionString(allow: true);
+
+        Assert.That(allowed.Config[CamusConnectionStringBuilder.AllowInsecureCredentialsKey], Is.EqualTo("true"));
+        Assert.That(allowed.Config["Endpoint"], Is.EqualTo(PrivateHttpNode), "the option is a key of its own, not a part of the endpoint");
+
+        using (CamusConnection connection = new(allowed))
+            Assert.That(connection.AccessToken, Is.Null, "the client accepts the credentials, and no login happened yet");
+
+        CamusConnectionStringBuilder refused = await PrivateLinkConnectionString(allow: false);
+        Assert.That(refused.Config, Does.Not.ContainKey(CamusConnectionStringBuilder.AllowInsecureCredentialsKey), "off by default");
+
+        using (CamusConnection connection = new(refused))
+        {
+            CamusException ex = Assert.Throws<CamusException>(() => _ = connection.AccessToken)!;
+            Assert.That(ex.Code, Is.EqualTo("CADB0519"));
+        }
+    }
+
+    /// <summary>
+    /// The whole path with the real client: collector, store and detector. With the option off the client refuses
+    /// before it sends anything, so the test needs no node. The node can be up, so the finding must name the
+    /// refusal and not say that the node does not answer.
+    /// </summary>
+    [Test]
+    public async Task ARefusedLoginIsReportedAsCADB0519AndNotAsAnUnreachableNode()
+    {
+        using TestHistory history = new();
+        ClusterConfig cluster = new() { Name = TestHistory.Cluster, Nodes = [PrivateHttpNode], Protocol = "Grpc" };
+        DbaConfig config = new() { Clusters = [cluster] };
+
+        ClusterSnapshot snapshot = await new SnapshotCollector(config, new CamusNodeClientFactory(config, PrivateLinkLogin)).CollectAsync(cluster, false, CancellationToken.None);
+        NodeSnapshot node = snapshot.Nodes.Single();
+
+        Assert.That(node.Reachable, Is.False);
+        Assert.That(node.Error, Does.StartWith("CADB0519"));
+
+        await history.Add(TestHistory.Minutes(0), node);
+        Finding finding = (await history.Run(new ObservabilityDetector(), TestHistory.Minutes(1))).Findings.Single();
+
+        Assert.That(finding.Subject, Is.EqualTo($"credentials_refused:{PrivateHttpNode}"));
+        Assert.That(finding.Severity, Is.EqualTo(Severity.Critical), "nothing on the node is monitored");
+        Assert.That(finding.Title, Is.EqualTo($"The collector refuses to send credentials to {PrivateHttpNode} over http (CADB0519)"));
+        Assert.That(finding.Title + finding.Summary, Does.Not.Contain("does not answer"));
+        Assert.That((string?)finding.Evidence["code"], Is.EqualTo("CADB0519"));
+        Assert.That((string?)finding.Evidence["refused_by"], Is.EqualTo("client"));
+        Assert.That(finding.NextSteps, Has.Some.Contains("allow_insecure_credentials"));
     }
 
     [Test]

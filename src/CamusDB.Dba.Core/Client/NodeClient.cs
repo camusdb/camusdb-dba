@@ -228,6 +228,10 @@ public sealed class CamusNodeClient : INodeClient
         builder.Config["Protocol"] = cluster.Protocol;
         builder.Config["Timeout"] = (timeoutOverride ?? timeoutSeconds).ToString(CultureInfo.InvariantCulture);
 
+        // A key of its own, never a part of Endpoint: the endpoint is the node's name in every finding.
+        if (cluster.AllowInsecureCredentials)
+            builder.Config[CamusConnectionStringBuilder.AllowInsecureCredentialsKey] = "true";
+
         NodeCredentials login = await NodeCredentials.ResolveAsync(cluster, credentials, ct).ConfigureAwait(false);
 
         Set(builder, "User", login.User);

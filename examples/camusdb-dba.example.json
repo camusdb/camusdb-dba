@@ -26,7 +26,10 @@
       "nodes": ["https://db1.internal:7141", "https://db2.internal:7141", "https://db3.internal:7141"],
       "protocol": "Rest",
       "user_env": "CAMUS_DBA_PROD_USER",
-      "password_env": "CAMUS_DBA_PROD_PASSWORD"
+      "password_env": "CAMUS_DBA_PROD_PASSWORD",
+      // The client sends no credential to a node on plain http to another host (CADB0519). Set
+      // true only when the link to the nodes protects the credentials: a private network, a VPN.
+      "allow_insecure_credentials": false
     }
   ],
 

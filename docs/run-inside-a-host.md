@@ -50,6 +50,21 @@ The client calls the source before each connection, so a new password needs no r
 connections, so keep the answer in memory for a short time when the source is slow. A null result uses the
 environment variables.
 
+### A node on a private `http` link
+
+`CamusDB.Client` sends no credential to a node on plain `http` to another host. It refuses with `CADB0519`, and
+the `observability` detector opens a `credentials_refused` finding for the node. When the host reaches its nodes
+over a link that protects the credentials (a private network, a VPN, or a tunnel that ends TLS elsewhere), turn
+the option on for the cluster:
+
+```csharp
+new ClusterConfig { Name = "prod", Nodes = ["http://10.0.0.2:5096"], Protocol = "Grpc", AllowInsecureCredentials = true }
+```
+
+Do not put `AllowInsecureCredentials=true` in the endpoint text. The endpoint is also the name of the node in
+every finding and in every tool lookup. The option changes only the client's rule: a node that requires TLS for
+a login still refuses plain `http`.
+
 ## Supply the stores
 
 `DbaBackends` takes three interfaces. Its constructor is the supported entry point for a host:

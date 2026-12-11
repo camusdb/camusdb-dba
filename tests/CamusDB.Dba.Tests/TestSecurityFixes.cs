@@ -521,6 +521,24 @@ public class TestSecurityFixes
         Assert.That(config.Warnings().Any(w => w.Contains("plain HTTP", StringComparison.Ordinal)), Is.EqualTo(warns));
     }
 
+    /// <summary>
+    /// The command-line program reads the option from its file under the same name as a host's property, and
+    /// the warning at startup says what each value does with the credentials.
+    /// </summary>
+    [Test]
+    public void AllowInsecureCredentialsIsAKeyOfTheFileAndChangesTheWarning()
+    {
+        DbaConfig config = JsonSerializer.Deserialize<DbaConfig>(
+            """{ "clusters": [ { "name": "c", "nodes": ["http://10.142.0.2:5096"], "allow_insecure_credentials": true } ] }""", DbaConfig.JsonOptions)!;
+
+        Assert.That(config.Clusters[0].AllowInsecureCredentials, Is.True);
+        Assert.That(config.Warnings(), Has.One.Contains("plain HTTP").And.Contains("lets the client send the password or the token"));
+
+        config.Clusters[0].AllowInsecureCredentials = false;
+        Assert.That(config.Warnings(), Has.One.Contains("plain HTTP").And.Contains("CADB0519"));
+        Assert.That(new ClusterConfig().AllowInsecureCredentials, Is.False, "off by default");
+    }
+
     [Test]
     public void TheFiltersDecideWhatIsWatched()
     {

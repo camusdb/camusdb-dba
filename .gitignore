@@ -2,6 +2,7 @@ bin/
 obj/
 .local/
 TestResults/
+nupkg/
 *.db
 *.db-wal
 *.db-shm

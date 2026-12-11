@@ -225,6 +225,11 @@ against the new mix of reads and writes.
 Recommend the setting that turns on the missing view (`SET CLUSTER SETTING ...`). Say which
 detectors cannot run until it is on.
 
+A `credentials_refused` finding (`CADB0519`) is a fault in the configuration of the collector,
+not in the cluster. Write an action with no SQL. When `refused_by` is `client`, the operator gives
+the node's `https` endpoint, or sets `allow_insecure_credentials` when the link protects the
+credentials. When `refused_by` is `node`, only the `https` endpoint helps.
+
 ### Recommendation format
 
 Call `record_recommendation` with these fields:
